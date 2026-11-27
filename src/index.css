@@ -1,0 +1,218 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Arabic", "SF Pro Display", "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", system-ui, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html {
+    direction: rtl;
+    text-align: right;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Arabic", "SF Pro Display", "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", system-ui, sans-serif;
+  }
+
+  body {
+    margin: 0;
+    padding: 0;
+    overflow-x: hidden;
+  }
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-14px) rotate(3deg);
+  }
+}
+
+@keyframes floatReverse {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(12px) rotate(-3deg);
+  }
+}
+
+@keyframes pulseSoft {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.65;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes waveHand {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  15% {
+    transform: translateY(-5px) rotate(18deg);
+  }
+  30% {
+    transform: translateY(0px) rotate(-12deg);
+  }
+  45% {
+    transform: translateY(-4px) rotate(16deg);
+  }
+  60% {
+    transform: translateY(0px) rotate(-6deg);
+  }
+  75% {
+    transform: translateY(-2px) rotate(10deg);
+  }
+}
+
+@keyframes neonSpin {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 7s ease-in-out infinite;
+}
+
+.animate-float-reverse {
+  animation: floatReverse 8s ease-in-out infinite;
+}
+
+.animate-pulse-soft {
+  animation: pulseSoft 5s ease-in-out infinite;
+}
+
+.animate-wave-hand {
+  display: inline-block;
+  transform-origin: 70% 70%;
+  animation: waveHand 1.8s ease-in-out infinite;
+}
+
+.neon-orbit-box {
+  position: relative;
+  overflow: hidden;
+  border-radius: 1.15rem;
+  padding: 2.5px;
+  background: rgba(20, 184, 166, 0.15);
+}
+
+.neon-orbit-box::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 220%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 60deg,
+    #14b8a6 120deg,
+    #06b6d4 160deg,
+    #34d399 180deg,
+    transparent 200deg,
+    transparent 240deg,
+    #22d3ee 300deg,
+    #14b8a6 345deg,
+    transparent 360deg
+  );
+  animation: neonSpin 3.2s linear infinite;
+}
+
+/* Multi-color rotating neon border (Green, Red, Yellow) for Nibras AI Composer */
+.neon-multicolor-composer {
+  position: relative;
+  overflow: hidden;
+  border-radius: 1.65rem;
+  padding: 2px;
+  background: rgba(20, 184, 166, 0.14);
+  box-shadow:
+    0 0 24px -4px rgba(16, 185, 129, 0.22),
+    0 0 28px -6px rgba(244, 63, 94, 0.18),
+    0 0 28px -6px rgba(234, 179, 8, 0.18);
+}
+
+.neon-multicolor-composer::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 240%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    #10b981 0deg,
+    #14b8a6 55deg,
+    transparent 95deg,
+    #f59e0b 140deg,
+    #eab308 185deg,
+    transparent 220deg,
+    #ef4444 265deg,
+    #f43f5e 315deg,
+    #10b981 360deg
+  );
+  animation: neonSpin 4.2s linear infinite;
+}
+
+@keyframes shimmerText {
+  0% {
+    background-position: 200% center;
+  }
+  100% {
+    background-position: -200% center;
+  }
+}
+
+.thinking-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    #0d9488 0%,
+    #14b8a6 30%,
+    #f59e0b 50%,
+    #14b8a6 70%,
+    #0d9488 100%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmerText 2.8s linear infinite;
+}
+
+.dark .thinking-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    #94a3b8 0%,
+    #2dd4bf 35%,
+    #fde047 50%,
+    #2dd4bf 65%,
+    #94a3b8 100%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+

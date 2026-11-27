@@ -3,24 +3,24 @@
 The student and dashboard interface for **النبراس**, an in-person tutor platform
 for secondary-school teachers.
 
+Imported from a Google AI Studio export (React 19 + Vite + TypeScript + Tailwind 4).
+`README.aistudio.md` is the original export readme.
+
 ## Deployment
 
-Static build, uploaded to Cloudflare Pages as a zip. Pages serves the files
-directly, so page loads never touch the Worker's request budget.
+Static build, uploaded to Cloudflare Pages as a zip of `dist/`. Pages serves the
+files directly, so page loads never touch the Worker's request budget.
 
-## Talking to the API
+```
+npm install
+npm run build     # produces dist/ and the deploy bundle
+```
 
-All data comes from the backend Worker. The API base URL lives in one config
-value so it can be swapped per teacher deployment.
+## Known issues in the imported baseline
 
-## Current state
-
-Started in Google AI Studio. About 67 of 90 UI steps are done, with data mocked
-inside the HTML. Those mocks are being replaced by real API calls.
-
-## Notes
-
-- Cookies are set on `.core.kz.ci` (or the teacher's domain), first-party and
-  same-site, so no CORS handling is needed for credentials.
-- Session state is read from the JWT cookie locally; the app does not re-check
-  auth on every page load.
+- Data access goes straight from the browser to a Worker that executes raw SQL.
+  Replaced by a real API.
+- Passwords are stored in plaintext and compared client-side.
+- The session is an unsigned cookie holding the student id.
+- `public/*.zip` are published with the site; they must not ship.
+- The PWA service worker caches aggressively and interferes with iteration.

@@ -1,6 +1,10 @@
 node_modules/
+build/
 dist/
-.env
-.env.*
-*.log
+coverage/
 .DS_Store
+*.log
+.env*
+!.env.example
+dev-dist/
+public/*.zip

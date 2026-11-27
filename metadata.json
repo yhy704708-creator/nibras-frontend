@@ -1,0 +1,6 @@
+{
+  "name": "النبراس — منصة مستر حمادة معتوق",
+  "description": "منصة النبراس التعليمية المتخصصة في اللغة العربية للمرحلة الإعدادية والثانوية — مستر حمادة معتوق",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

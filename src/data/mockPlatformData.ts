@@ -1,0 +1,127 @@
+import {
+  PlatformConfig,
+  StudentPlan,
+  TrainingProgressSummary,
+} from '../types/platform';
+
+export const INITIAL_PLATFORM_CONFIG: PlatformConfig = {
+  platformName: 'النبراس',
+  teacherName: 'مستر حمادة معتوق',
+  paymentSettings: {
+    enabledGlobally: true,
+    requireForOnlineStudents: true,
+    requireForInPersonStudents: false,
+  },
+  studyDurationConfig: {
+    newLessonDayMinutes: 90,
+    postClassReviewMinutes: 45,
+    reviewDayMinutes: 90,
+    practiceDayMinutes: 75,
+    preparationDayMinutes: 150,
+  },
+  homeSmartQuestions: [
+    'ماذا تريد أن تفعل اليوم؟',
+    'هل تريد مراجعة شيء؟',
+    'هل أنهيت مهام اليوم؟',
+    'هل تريد العودة إلى آخر درس؟',
+    'هل لديك اختبار قريب؟',
+    'ماذا تريد أن تراجع؟',
+    'هل تريد معرفة ما عليك اليوم؟',
+    'هل تريد التدريب على درس معين؟',
+  ],
+  aiEndpointConfig: {
+    model: '@cf/qwen/qwen3-30b-a3b-fp8',
+    endpointUrl: 'https://fragrant-mouse-e9f8.de8l9av9l.workers.dev',
+  },
+  stages: [
+    {
+      id: 'secondary',
+      title: 'ثانوي',
+      subtitle: 'المرحلة الثانوية العامة',
+      description: 'شرح وتدريب متكامل على النظام الحديث في جميع فروع اللغة العربية',
+      isActive: true,
+      grades: [
+        {
+          id: 'sec-1',
+          stageId: 'secondary',
+          title: 'الصف الأول الثانوي',
+          shortTitle: 'الأول الثانوي',
+          description: 'تأسيس قوي في النحو والبلاغة والأدب والنصوص المتحررة',
+          isActive: true,
+          monthlyFeeEGP: 180,
+          allowedWeeklySessionsCounts: [1, 2],
+          defaultOnlineSessionDays: ['saturday', 'tuesday'],
+          defaultQuestionsPerLesson: 100,
+          defaultCumulativeExamQuestions: 250,
+          availableSessionSlots: [],
+        },
+        {
+          id: 'sec-2',
+          stageId: 'secondary',
+          title: 'الصف الثاني الثانوي',
+          shortTitle: 'الثاني الثانوي',
+          description: 'تعميق القواعد النحوية والأساليب البلاغية والتطبيق المتحرر',
+          isActive: true,
+          monthlyFeeEGP: 200,
+          allowedWeeklySessionsCounts: [1, 2],
+          defaultOnlineSessionDays: ['sunday', 'wednesday'],
+          defaultQuestionsPerLesson: 200,
+          defaultCumulativeExamQuestions: 350,
+          availableSessionSlots: [],
+        },
+        {
+          id: 'sec-3',
+          stageId: 'secondary',
+          title: 'الصف الثالث الثانوي',
+          shortTitle: 'الثالث الثانوي',
+          description: 'إعداد شامل ومتكامل لامتحان الثانوية العامة مع تدريبات مكثفة',
+          isActive: true,
+          monthlyFeeEGP: 250,
+          allowedWeeklySessionsCounts: [1, 2],
+          defaultOnlineSessionDays: ['friday', 'tuesday'],
+          defaultQuestionsPerLesson: 200,
+          defaultCumulativeExamQuestions: 400,
+          availableSessionSlots: [],
+        },
+      ],
+    },
+    {
+      id: 'preparatory',
+      title: 'إعدادي',
+      subtitle: 'المرحلة الإعدادية',
+      description: 'تأسيس متقن وإعداد متميز للشهادة الإعدادية مع مستر حمادة معتوق',
+      isActive: true,
+      grades: [
+        {
+          id: 'prep-3',
+          stageId: 'preparatory',
+          title: 'الصف الثالث الإعدادي',
+          shortTitle: 'الثالث الإعدادي',
+          description: 'شرح وافٍ لمنهج الشهادة الإعدادية وتدريبات المحافظات مع مستر حمادة معتوق',
+          isActive: true,
+          monthlyFeeEGP: 150,
+          allowedWeeklySessionsCounts: [1, 2],
+          defaultOnlineSessionDays: ['friday', 'monday'],
+          defaultQuestionsPerLesson: 100,
+          defaultCumulativeExamQuestions: 200,
+          availableSessionSlots: [],
+        },
+      ],
+    },
+  ],
+};
+
+export const INITIAL_STUDENT_PLAN: StudentPlan = {
+  isCompleted: false,
+  weeklySessionsCount: 1,
+  selectedSlotIds: [],
+  weeklySchedule: [],
+};
+
+export const INITIAL_TRAINING_PROGRESS: TrainingProgressSummary = {
+  totalExercisesSolved: 0,
+  commitmentRatePercent: 100,
+  weeklyCompletedCount: 0,
+  weeklyPostponedCount: 0,
+  weeklyCompletionPercent: 0,
+};
