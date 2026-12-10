@@ -28,7 +28,7 @@ fs.writeFileSync(path.join(distDir, '200.html'), compiledIndexHtml);
 fs.writeFileSync(path.join(distDir, '_redirects'), '/*    /index.html   200\n');
 
 // Physical entry points, so a refresh on /login or /admin never 404s.
-const staticRoutes = ['admin', 'login', 'register', 'account', 'onboarding'];
+const staticRoutes = ['admin', 'login', 'register', 'account', 'onboarding', 'subscription'];
 for (const route of staticRoutes) {
   const routeDir = path.join(distDir, route);
   fs.mkdirSync(routeDir, { recursive: true });
