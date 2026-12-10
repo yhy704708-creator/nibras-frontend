@@ -3535,3 +3535,169 @@ export async function deleteForumCommentsByPost(postId: string): Promise<void> {
   await query('DELETE FROM forum_comments WHERE post_id = ?', [postId]);
   clearMemoryCache();
 }
+
+// ==========================================
+// Device Ban Functions
+// ==========================================
+
+export async function banStudentDevice(studentId: string, adminId: string, adminName: string): Promise<void> {
+  await query('UPDATE students SET is_device_banned = 1 WHERE id = ?', [studentId]);
+  await logAdminAction(adminId, adminName, 'device_banned', 'student', studentId, 'تم حظر جهاز الطالب');
+  clearMemoryCache();
+}
+
+export async function unbanStudentDevice(studentId: string, adminId: string, adminName: string): Promise<void> {
+  await query('UPDATE students SET is_device_banned = 0 WHERE id = ?', [studentId]);
+  await logAdminAction(adminId, adminName, 'device_unbanned', 'student', studentId, 'تم إلغاء حظر جهاز الطالب');
+  clearMemoryCache();
+}
+
+// ==========================================
+// Audit Log Functions
+// ==========================================
+
+export async function logAdminAction(
+  adminId: string,
+  adminName: string,
+  action: string,
+  targetType: string | null,
+  targetId: string | null,
+  details: string | null
+): Promise<void> {
+  const id = `audit_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  const createdAt = new Date().toISOString();
+  try {
+    await query(
+      'INSERT INTO audit_log (id, admin_id, admin_name, action, target_type, target_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, adminId, adminName, action, targetType, targetId, details, createdAt]
+    );
+  } catch {
+    // Non-blocking
+  }
+}
+
+export interface AuditLogEntry {
+  id: string;
+  adminId: string;
+  adminName: string;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  details: string | null;
+  createdAt: string;
+}
+
+export async function fetchAuditLog(limit: number = 100): Promise<AuditLogEntry[]> {
+  await initDatabaseSchema();
+  const rows = await queryRows<Record<string, any>>(
+    'SELECT * FROM audit_log ORDER BY created_at DESC LIMIT 100'
+  );
+  return rows.map((r) => ({
+    id: String(r.id),
+    adminId: String(r.admin_id),
+    adminName: String(r.admin_name),
+    action: String(r.action),
+    targetType: r.target_type ? String(r.target_type) : null,
+    targetId: r.target_id ? String(r.target_id) : null,
+    details: r.details ? String(r.details) : null,
+    createdAt: String(r.created_at),
+  }));
+}
+
+// ==========================================
+// Forum Moderator Functions
+// ==========================================
+
+export async function assignForumModerator(
+  studentId: string,
+  adminId: string,
+  adminName: string,
+  permissions: string,
+  scope: string
+): Promise<void> {
+  const id = `mod_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  const createdAt = new Date().toISOString();
+  await query(
+    'INSERT INTO forum_moderators (id, student_id, assigned_by, permissions, scope, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [id, studentId, adminId, permissions, scope, createdAt]
+  );
+  await logAdminAction(adminId, adminName, 'moderator_assigned', 'student', studentId, `النطاق: ${scope}`);
+  clearMemoryCache();
+}
+
+export async function removeForumModerator(
+  moderatorId: string,
+  adminId: string,
+  adminName: string
+): Promise<void> {
+  await query('DELETE FROM forum_moderators WHERE id = ?', [moderatorId]);
+  await logAdminAction(adminId, adminName, 'moderator_removed', 'moderator', moderatorId, null);
+  clearMemoryCache();
+}
+
+export interface ForumModerator {
+  id: string;
+  studentId: string;
+  assignedBy: string;
+  permissions: string;
+  scope: string;
+  createdAt: string;
+}
+
+export async function fetchForumModerators(): Promise<ForumModerator[]> {
+  await initDatabaseSchema();
+  const rows = await queryRows<Record<string, any>>(
+    'SELECT * FROM forum_moderators ORDER BY created_at DESC'
+  );
+  return rows.map((r) => ({
+    id: String(r.id),
+    studentId: String(r.student_id),
+    assignedBy: String(r.assigned_by),
+    permissions: String(r.permissions),
+    scope: String(r.scope),
+    createdAt: String(r.created_at),
+  }));
+}
+
+// ==========================================
+// AI Usage Tracking
+// ==========================================
+
+export async function recordAiUsage(
+  studentId: string,
+  modelId: string,
+  tokensUsed: number
+): Promise<void> {
+  const id = `ai_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  const now = new Date();
+  const monthYear = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const createdAt = now.toISOString();
+  
+  try {
+    await query(
+      'INSERT INTO ai_usage (id, student_id, model_id, tokens_used, request_count, month_year, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)',
+      [id, studentId, modelId, tokensUsed, monthYear, createdAt]
+    );
+  } catch {
+    // Non-blocking
+  }
+}
+
+export async function getMonthlyAiUsage(studentId: string): Promise<{ tokens: number; requests: number; monthYear: string }> {
+  const now = new Date();
+  const monthYear = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  
+  await initDatabaseSchema();
+  const rows = await queryRows<Record<string, any>>(
+    'SELECT COALESCE(SUM(tokens_used), 0) as total_tokens, COALESCE(SUM(request_count), 0) as total_requests FROM ai_usage WHERE student_id = ? AND month_year = ?'
+  );
+  
+  if (rows.length > 0) {
+    return {
+      tokens: Number(rows[0].total_tokens || 0),
+      requests: Number(rows[0].total_requests || 0),
+      monthYear,
+    };
+  }
+  return { tokens: 0, requests: 0, monthYear };
+}

@@ -53,6 +53,7 @@ import { RegistrationFlow } from './components/auth/RegistrationFlow';
 import { AppShell } from './components/app/AppShell';
 import { TeacherPortal } from './components/teacher/TeacherPortal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { SubscriptionPaymentPage } from './components/subscription/SubscriptionPaymentPage';
 import {
   clearCachedStudentSession,
   clearSessionCookie,
@@ -68,6 +69,7 @@ type AppView =
   | 'login'
   | 'register'
   | 'app'
+  | 'subscription'
   | 'teacher_portal';
 
 const EMPTY_STUDENT_FALLBACK: StudentProfile = {
@@ -170,6 +172,12 @@ export default function App() {
       // 5. Onboarding (/onboarding, #/onboarding)
       if (rawPath === '/onboarding' || rawHash === '#/onboarding' || rawHash === '#onboarding') {
         return { view: 'onboarding', studentId: null };
+      }
+
+      // 5.5 Subscription (/subscription, #/subscription)
+      if (rawPath === '/subscription' || rawHash === '#/subscription' || rawHash === '#subscription') {
+        const cookieId = getSessionCookie() || getCachedStudentSession()?.student?.id;
+        return { view: 'subscription', studentId: cookieId || null };
       }
 
       // 6. Generic /account
@@ -933,6 +941,17 @@ export default function App() {
 
   return (
     <div dir="rtl" className="min-h-dvh w-full font-sans overflow-x-hidden">
+      {view === 'subscription' && student?.id && (
+        <ErrorBoundary fallbackTitle="الاشتراك">
+          <div className="min-h-dvh bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-950 dark:to-slate-900 p-4 sm:p-6">
+            <SubscriptionPaymentPage
+              student={student}
+              onUpdateStudent={handleUpdateStudent}
+            />
+          </div>
+        </ErrorBoundary>
+      )}
+
       {view === 'teacher_portal' && (
         <ErrorBoundary fallbackTitle="لوحة التحكم">
           <TeacherPortal

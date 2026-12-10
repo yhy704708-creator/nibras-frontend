@@ -54,6 +54,7 @@ import {
 import {
   AdminAccount,
   AdminPermission,
+  fetchAuditLog,
   createExamByTeacher,
   createTrainingNodeByTeacher,
   deleteAdminAccount,
@@ -322,6 +323,12 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   const [subscriptionMonthlyFee, setSubscriptionMonthlyFee] = useState<string>('200');
   const [externalAiAssistantUrl, setExternalAiAssistantUrl] = useState<string>('https://gemini.google.com/app');
   const [tutorialVideoUrl, setTutorialVideoUrl] = useState<string>('https://www.youtube.com/embed/dQw4w9WgXcQ');
+
+
+  // Audit Log State
+  const [auditLogEntries, setAuditLogEntries] = useState<Array<{ id: string; adminId: string; adminName: string; action: string; targetType: string | null; targetId: string | null; details: string | null; createdAt: string }>>([]);
+  const [showAuditLog, setShowAuditLog] = useState(false);
+  const [isLoadingAuditLog, setIsLoadingAuditLog] = useState(false);
 
   const allGrades = platformConfig.stages.flatMap((s) => s.grades);
 
@@ -3749,6 +3756,56 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
              ========================================== */}
           {activeSection === 'settings' && (
             <div className="space-y-5">
+              {/* Audit Log Card */}
+              <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center">
+                      <FileCheck2 className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">سجل الإجراءات</h3>
+                      <p className="text-[11px] text-slate-500">مراجعة جميع الإجراءات الإدارية</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (showAuditLog) { setShowAuditLog(false); return; }
+                      setIsLoadingAuditLog(true);
+                      try {
+                        const entries = await fetchAuditLog();
+                        setAuditLogEntries(entries);
+                        setShowAuditLog(true);
+                      } catch { showToast('فشل تحميل سجل الإجراءات'); }
+                      setIsLoadingAuditLog(false);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {isLoadingAuditLog ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{showAuditLog ? 'إخفاء' : 'عرض'}</span>
+                  </button>
+                </div>
+                {showAuditLog && (
+                  <div className="mt-3 max-h-96 overflow-y-auto space-y-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-3">
+                    {auditLogEntries.length === 0 ? (
+                      <p className="text-xs text-slate-500 text-center py-4">لا توجد إجراءات</p>
+                    ) : (
+                      auditLogEntries.map((entry) => (
+                        <div key={entry.id} className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-700">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-slate-900 dark:text-white">{entry.action}</span>
+                            <span className="text-[10px] text-slate-400">{new Date(entry.createdAt).toLocaleString('ar-EG')}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">بواسطة: {entry.adminName}</div>
+                          {entry.details && <p className="text-[11px] text-slate-500 mt-0.5">{entry.details}</p>}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* 1. تغيير رمز حماية البوابة الأولى */}
                 <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-3.5">
