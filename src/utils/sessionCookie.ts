@@ -78,6 +78,8 @@ export function clearSessionCookie(): void {
   try {
     localStorage.removeItem(COOKIE_NAME);
     sessionStorage.removeItem(COOKIE_NAME);
+    // Signing out must also drop the backend token.
+    localStorage.removeItem('nibras_auth_token');
   } catch {
     // ignore
   }

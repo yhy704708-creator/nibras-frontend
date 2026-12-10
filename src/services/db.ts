@@ -32,21 +32,93 @@ import {
   INITIAL_TRAINING_PROGRESS,
 } from '../data/mockPlatformData';
 
-const API_URL = 'https://api-data-yahya.y55071271.workers.dev/db/3';
+const API_BASE = 'https://nibras-backend.alnibraas04.workers.dev';
+const TOKEN_STORAGE_KEY = 'nibras_auth_token';
+
+/** The signed token the backend issues on sign-in. */
+export function getAuthToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+export function clearAuthToken(): void {
+  setAuthToken(null);
+}
+
+const API_ERROR_MESSAGES: Record<string, string> = {
+  phone_taken: 'رقم الهاتف مسجل بالفعل، يمكنك تسجيل الدخول مباشرة',
+  invalid_credentials: 'رقم الهاتف أو كلمة المرور غير صحيحة',
+  unauthenticated: 'انتهت الجلسة، يرجى تسجيل الدخول من جديد',
+  forbidden: 'لا تملك صلاحية لهذا الإجراء',
+  statement_not_allowed: 'طلب غير مسموح',
+  rate_limited: 'محاولات كثيرة، حاول بعد قليل',
+};
+
+export async function apiFetch<T = any>(
+  path: string,
+  options: { method?: string; body?: unknown } = {}
+): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getAuthToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  } catch {
+    throw new Error('تعذر الاتصال بالسيرفر، تأكد من الإنترنت وحاول مرة أخرى');
+  }
+
+  const payload = await response.json().catch(() => null as any);
+
+  if (!response.ok) {
+    const code = payload?.error?.code as string | undefined;
+    if (response.status === 401 && code === 'unauthenticated') clearAuthToken();
+    const message =
+      (code && API_ERROR_MESSAGES[code]) ||
+      (code === 'validation_error' ? 'البيانات المدخلة غير صحيحة' : '') ||
+      'حدث خطأ، يرجى المحاولة مرة أخرى';
+    throw new Error(message);
+  }
+
+  return payload as T;
+}
 
 export async function query(sql: string, args: unknown[] = []) {
-  const response = await fetch(API_URL, {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getAuthToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const response = await fetch(`${API_BASE}/api/db`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      sql,
-      args,
-    }),
+    headers,
+    body: JSON.stringify({ sql, args }),
   });
 
-  return await response.json();
+  const payload = await response.json().catch(() => null as any);
+  if (!response.ok) {
+    if (response.status === 401) clearAuthToken();
+    const code = payload?.error?.code as string | undefined;
+    throw new Error((code && API_ERROR_MESSAGES[code]) || 'تعذر تحميل البيانات');
+  }
+
+  return payload;
 }
 
 export async function queryRows<T = Record<string, any>>(
@@ -89,502 +161,8 @@ export async function queryRows<T = Record<string, any>>(
   return [];
 }
 
-let schemaInitialized = false;
-let schemaInitPromise: Promise<void> | null = null;
-
 export async function initDatabaseSchema(): Promise<void> {
-  if (schemaInitialized) return;
-  if (schemaInitPromise) return schemaInitPromise;
-
-  schemaInitPromise = (async () => {
-    const statements = [
-      `CREATE TABLE IF NOT EXISTS platform_settings (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS students (
-        id TEXT PRIMARY KEY,
-        full_name TEXT NOT NULL,
-        gender TEXT NOT NULL,
-        phone TEXT UNIQUE NOT NULL,
-        parent_phone TEXT NOT NULL,
-        password TEXT NOT NULL,
-        attendance_type TEXT NOT NULL,
-        stage_id TEXT NOT NULL,
-        grade_id TEXT NOT NULL,
-        avatar_url TEXT,
-        avatar_meta TEXT,
-        bio TEXT,
-        account_status TEXT NOT NULL DEFAULT 'pending_approval',
-        subscription_paid INTEGER DEFAULT 0,
-        payment_method TEXT,
-        payment_reference TEXT,
-        privacy_settings TEXT,
-        student_plan TEXT,
-        joined_at TEXT NOT NULL,
-        last_active_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS session_slots (
-        id TEXT PRIMARY KEY,
-        grade_id TEXT NOT NULL,
-        day_id TEXT NOT NULL,
-        day_label TEXT NOT NULL,
-        time_label TEXT NOT NULL,
-        location_label TEXT NOT NULL,
-        session_title TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS sessions (
-        id TEXT PRIMARY KEY,
-        grade_id TEXT NOT NULL,
-        order_number INTEGER NOT NULL,
-        title TEXT NOT NULL,
-        date_text TEXT NOT NULL,
-        branch TEXT NOT NULL,
-        pdf_title TEXT,
-        pdf_url TEXT,
-        pdf_meta TEXT,
-        lesson_summary TEXT,
-        key_rules TEXT,
-        electronic_drills_count INTEGER DEFAULT 0,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS student_session_progress (
-        id TEXT PRIMARY KEY,
-        student_id TEXT NOT NULL,
-        session_id TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'completed',
-        updated_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS assignments (
-        id TEXT PRIMARY KEY,
-        grade_id TEXT NOT NULL,
-        lesson_title TEXT NOT NULL,
-        title TEXT NOT NULL,
-        branch TEXT NOT NULL,
-        due_date_text TEXT NOT NULL,
-        suggested_duration_minutes INTEGER DEFAULT 30,
-        questions_json TEXT NOT NULL,
-        file_url TEXT,
-        file_meta TEXT,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS student_assignments (
-        id TEXT PRIMARY KEY,
-        student_id TEXT NOT NULL,
-        assignment_id TEXT NOT NULL,
-        status TEXT NOT NULL,
-        score_percent INTEGER,
-        score_text TEXT,
-        submitted_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS exams (
-        id TEXT PRIMARY KEY,
-        grade_id TEXT NOT NULL,
-        session_number INTEGER,
-        title TEXT NOT NULL,
-        branch TEXT NOT NULL,
-        is_cumulative INTEGER DEFAULT 0,
-        duration_minutes INTEGER DEFAULT 25,
-        scheduled_date TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'available',
-        questions_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS exam_results (
-        id TEXT PRIMARY KEY,
-        student_id TEXT NOT NULL,
-        exam_id TEXT NOT NULL,
-        score_count INTEGER NOT NULL,
-        total_count INTEGER NOT NULL,
-        score_percent INTEGER NOT NULL,
-        score_label TEXT NOT NULL,
-        submitted_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS trainings (
-        id TEXT PRIMARY KEY,
-        grade_id TEXT NOT NULL,
-        order_index INTEGER NOT NULL,
-        node_type TEXT NOT NULL,
-        title TEXT NOT NULL,
-        subtitle TEXT,
-        branch TEXT NOT NULL,
-        questions_count INTEGER DEFAULT 100,
-        questions_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS student_training_progress (
-        id TEXT PRIMARY KEY,
-        student_id TEXT NOT NULL,
-        training_id TEXT NOT NULL,
-        status TEXT NOT NULL,
-        completed_questions_count INTEGER DEFAULT 0,
-        updated_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS attendance_records (
-        id TEXT PRIMARY KEY,
-        student_id TEXT NOT NULL,
-        session_title TEXT NOT NULL,
-        date_text TEXT NOT NULL,
-        status TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS teacher_messages (
-        id TEXT PRIMARY KEY,
-        grade_id TEXT NOT NULL,
-        title TEXT NOT NULL,
-        content TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        comments_locked INTEGER DEFAULT 0
-      )`,
-      `CREATE TABLE IF NOT EXISTS teacher_message_reactions (
-        id TEXT PRIMARY KEY,
-        message_id TEXT NOT NULL,
-        student_id TEXT NOT NULL,
-        emoji TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS teacher_message_comments (
-        id TEXT PRIMARY KEY,
-        message_id TEXT NOT NULL,
-        parent_comment_id TEXT,
-        student_id TEXT NOT NULL,
-        author_name TEXT NOT NULL,
-        is_anonymous INTEGER DEFAULT 0,
-        content TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS forum_posts (
-        id TEXT PRIMARY KEY,
-        grade_id TEXT NOT NULL,
-        visibility_scope TEXT NOT NULL,
-        author_gender TEXT NOT NULL,
-        author_name TEXT NOT NULL,
-        author_role TEXT NOT NULL,
-        is_anonymous INTEGER DEFAULT 0,
-        branch TEXT NOT NULL,
-        title TEXT,
-        content TEXT NOT NULL,
-        attachment_json TEXT,
-        created_at TEXT NOT NULL,
-        likes_count INTEGER DEFAULT 0,
-        is_pinned INTEGER DEFAULT 0
-      )`,
-      `CREATE TABLE IF NOT EXISTS forum_comments (
-        id TEXT PRIMARY KEY,
-        post_id TEXT NOT NULL,
-        parent_comment_id TEXT,
-        author_name TEXT NOT NULL,
-        author_role TEXT NOT NULL,
-        is_anonymous INTEGER DEFAULT 0,
-        content TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS teacher_account (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        password TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS ai_conversations (
-        id TEXT PRIMARY KEY,
-        student_id TEXT NOT NULL,
-        title TEXT NOT NULL,
-        is_archived INTEGER DEFAULT 0,
-        messages_json TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS payment_requests (
-        id TEXT PRIMARY KEY,
-        student_id TEXT NOT NULL,
-        student_name TEXT NOT NULL,
-        student_phone TEXT NOT NULL,
-        stage_id TEXT,
-        grade_id TEXT,
-        amount INTEGER NOT NULL,
-        payment_method TEXT NOT NULL,
-        sender_number TEXT NOT NULL,
-        proof_image_url TEXT NOT NULL,
-        proof_image_meta TEXT,
-        status TEXT NOT NULL DEFAULT 'pending_review',
-        rejection_reason TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS platform_admins (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        job_title TEXT NOT NULL,
-        username TEXT UNIQUE NOT NULL,
-        password TEXT NOT NULL,
-        is_super_admin INTEGER DEFAULT 0,
-        permissions_json TEXT NOT NULL,
-        permission_grants_json TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT
-      )`,
-      `CREATE TABLE IF NOT EXISTS class_groups (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        stage_id TEXT NOT NULL,
-        grade_id TEXT NOT NULL,
-        primary_location TEXT NOT NULL,
-        sessions_per_week INTEGER NOT NULL DEFAULT 1,
-        schedules_json TEXT NOT NULL,
-        max_capacity INTEGER,
-        notes TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT
-      )`,
-    ];
-
-    for (const stmt of statements) {
-      await query(stmt, []);
-    }
-
-    try {
-      await query('ALTER TABLE students ADD COLUMN group_id TEXT');
-    } catch {
-      // ignore if column already exists
-    }
-    try {
-      await query('ALTER TABLE sessions ADD COLUMN group_id TEXT');
-    } catch {
-      // ignore if column already exists
-    }
-    try {
-      await query('ALTER TABLE assignments ADD COLUMN group_id TEXT');
-    } catch {
-      // ignore if column already exists
-    }
-    try {
-      await query('ALTER TABLE exams ADD COLUMN group_id TEXT');
-    } catch {
-      // ignore if column already exists
-    }
-    try {
-      await query('ALTER TABLE trainings ADD COLUMN group_id TEXT');
-    } catch {
-      // ignore if column already exists
-    }
-    try {
-      await query('ALTER TABLE platform_admins ADD COLUMN permission_grants_json TEXT');
-    } catch {
-      // ignore if column already exists
-    }
-    try {
-      await query('ALTER TABLE assignments ADD COLUMN session_id TEXT');
-    } catch {
-      // ignore if column already exists
-    }
-    try {
-      await query('ALTER TABLE assignments ADD COLUMN description TEXT');
-    } catch {
-      // ignore if column already exists
-    }
-    try {
-      await query('ALTER TABLE assignments ADD COLUMN submission_mode TEXT');
-    } catch {
-      // ignore if column already exists
-    }
-    try {
-      await query('ALTER TABLE assignments ADD COLUMN delivery_status TEXT');
-    } catch {
-      // ignore if column already exists
-    }
-    try {
-      await query('ALTER TABLE assignments ADD COLUMN delivered_at TEXT');
-    } catch {
-      // ignore if column already exists
-    }
-
-    // Ensure all existing students are enrolled in their grade's default group
-    try {
-      await query("UPDATE students SET group_id = 'grp-sec1-a' WHERE (group_id IS NULL OR group_id = '') AND grade_id = 'sec-1'");
-      await query("UPDATE students SET group_id = 'grp-sec2-a' WHERE (group_id IS NULL OR group_id = '') AND grade_id = 'sec-2'");
-      await query("UPDATE students SET group_id = 'grp-sec3-a' WHERE (group_id IS NULL OR group_id = '') AND (grade_id = 'sec-3' OR grade_id IS NULL OR grade_id = '')");
-      await query("UPDATE students SET group_id = 'grp-prep3-a' WHERE (group_id IS NULL OR group_id = '') AND grade_id = 'prep-3'");
-    } catch {
-      // ignore
-    }
-
-    try {
-      const existingAdmins = await queryRows('SELECT id FROM platform_admins LIMIT 1');
-      if (existingAdmins.length === 0) {
-        await query(
-          'INSERT INTO platform_admins (id, name, job_title, username, password, is_super_admin, permissions_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          [
-            'super-admin-1',
-            'مستر حمادة معتوق',
-            'المسؤول العام',
-            'admin',
-            'admin',
-            1,
-            JSON.stringify([
-              'sessions',
-              'assignments',
-              'trainings',
-              'exams',
-              'attendance',
-              'groups',
-              'access_requests',
-              'payment_requests',
-              'settings',
-              'admins',
-            ]),
-            new Date().toISOString(),
-          ]
-        );
-      }
-      const existingGate = await queryRows(
-        'SELECT value FROM platform_settings WHERE key = ?',
-        ['gate_security_code']
-      );
-      if (existingGate.length === 0) {
-        await query(
-          'INSERT INTO platform_settings (key, value) VALUES (?, ?)',
-          ['gate_security_code', '123456']
-        );
-      }
-
-      // Seed default class groups if empty
-      const existingGroups = await queryRows('SELECT id FROM class_groups LIMIT 1');
-      if (existingGroups.length === 0) {
-        const defaultGroups = [
-          {
-            id: 'grp-sec1-a',
-            name: 'مجموعة (أ) - السبت والثلاثاء',
-            stage_id: 'secondary',
-            grade_id: 'sec-1',
-            primary_location: 'سنتر الأمل - قاعة 1',
-            sessions_per_week: 2,
-            schedules_json: JSON.stringify([
-              { id: 'm1', dayId: 'saturday', dayLabel: 'السبت', timeLabel: '٠٤:٠٠ عصرًا', locationLabel: 'سنتر الأمل - قاعة 1' },
-              { id: 'm2', dayId: 'tuesday', dayLabel: 'الثلاثاء', timeLabel: '٠٤:٠٠ عصرًا', locationLabel: 'سنتر الأمل - قاعة 1' }
-            ]),
-            max_capacity: 35,
-            notes: 'مجموعة متميزة في التأسيس النحوي والبلاغي',
-            created_at: new Date().toISOString(),
-          },
-          {
-            id: 'grp-sec1-b',
-            name: 'مجموعة (ب) - الأحد والأربعاء',
-            stage_id: 'secondary',
-            grade_id: 'sec-1',
-            primary_location: 'سنتر الرواد - قاعة 2',
-            sessions_per_week: 2,
-            schedules_json: JSON.stringify([
-              { id: 'm1', dayId: 'sunday', dayLabel: 'الأحد', timeLabel: '٠٥:٣٠ مساءً', locationLabel: 'سنتر الرواد - قاعة 2' },
-              { id: 'm2', dayId: 'wednesday', dayLabel: 'الأربعاء', timeLabel: '٠٥:٣٠ مساءً', locationLabel: 'سنتر الرواد - قاعة 2' }
-            ]),
-            max_capacity: 30,
-            notes: 'مجموعة مسائية',
-            created_at: new Date().toISOString(),
-          },
-          {
-            id: 'grp-sec2-a',
-            name: 'مجموعة (أ) - الأحد والأربعاء',
-            stage_id: 'secondary',
-            grade_id: 'sec-2',
-            primary_location: 'سنتر الأمل - قاعة 3',
-            sessions_per_week: 2,
-            schedules_json: JSON.stringify([
-              { id: 'm1', dayId: 'sunday', dayLabel: 'الأحد', timeLabel: '٠٤:٠٠ عصرًا', locationLabel: 'سنتر الأمل - قاعة 3' },
-              { id: 'm2', dayId: 'wednesday', dayLabel: 'الأربعاء', timeLabel: '٠٤:٠٠ عصرًا', locationLabel: 'سنتر الأمل - قاعة 3' }
-            ]),
-            max_capacity: 40,
-            notes: 'تعميق القواعد النحوية والأساليب البلاغية',
-            created_at: new Date().toISOString(),
-          },
-          {
-            id: 'grp-sec2-b',
-            name: 'مجموعة (ب) - الإثنين والخميس',
-            stage_id: 'secondary',
-            grade_id: 'sec-2',
-            primary_location: 'سنتر النخبة - قاعة 1',
-            sessions_per_week: 2,
-            schedules_json: JSON.stringify([
-              { id: 'm1', dayId: 'monday', dayLabel: 'الإثنين', timeLabel: '٠٦:٠٠ مساءً', locationLabel: 'سنتر النخبة - قاعة 1' },
-              { id: 'm2', dayId: 'thursday', dayLabel: 'الخميس', timeLabel: '٠٦:٠٠ مساءً', locationLabel: 'سنتر النخبة - قاعة 1' }
-            ]),
-            max_capacity: 35,
-            notes: 'مجموعة تطبيق متحرر مكثف',
-            created_at: new Date().toISOString(),
-          },
-          {
-            id: 'grp-sec3-a',
-            name: 'المجموعة الذهبية (أ) - الجمعة والثلاثاء',
-            stage_id: 'secondary',
-            grade_id: 'sec-3',
-            primary_location: 'سنتر الأمل - القاعة الكبرى',
-            sessions_per_week: 2,
-            schedules_json: JSON.stringify([
-              { id: 'm1', dayId: 'friday', dayLabel: 'الجمعة', timeLabel: '٠٩:٠٠ صباحًا', locationLabel: 'سنتر الأمل - القاعة الكبرى' },
-              { id: 'm2', dayId: 'tuesday', dayLabel: 'الثلاثاء', timeLabel: '٠٦:٠٠ مساءً', locationLabel: 'سنتر الأمل - القاعة الكبرى' }
-            ]),
-            max_capacity: 50,
-            notes: 'إعداد شامل للثانوية العامة مع تدريبات أسبوعية مكثفة',
-            created_at: new Date().toISOString(),
-          },
-          {
-            id: 'grp-sec3-b',
-            name: 'المجموعة المكثفة (ب) - السبت',
-            stage_id: 'secondary',
-            grade_id: 'sec-3',
-            primary_location: 'سنتر الرواد - قاعة المحاضرات',
-            sessions_per_week: 1,
-            schedules_json: JSON.stringify([
-              { id: 'm1', dayId: 'saturday', dayLabel: 'السبت', timeLabel: '١٠:٠٠ صباحًا', locationLabel: 'سنتر الرواد - قاعة المحاضرات' }
-            ]),
-            max_capacity: 45,
-            notes: 'محاضرة واحدة شاملة ومكثفة أسبوعياً',
-            created_at: new Date().toISOString(),
-          },
-          {
-            id: 'grp-prep3-a',
-            name: 'مجموعة المتفوقين (أ) - الجمعة والإثنين',
-            stage_id: 'preparatory',
-            grade_id: 'prep-3',
-            primary_location: 'سنتر النبراس - قاعة 1',
-            sessions_per_week: 2,
-            schedules_json: JSON.stringify([
-              { id: 'm1', dayId: 'friday', dayLabel: 'الجمعة', timeLabel: '٠٢:٠٠ ظهرًا', locationLabel: 'سنتر النبراس - قاعة 1' },
-              { id: 'm2', dayId: 'monday', dayLabel: 'الإثنين', timeLabel: '٠٤:٣٠ عصرًا', locationLabel: 'سنتر النبراس - قاعة 1' }
-            ]),
-            max_capacity: 35,
-            notes: 'تأسيس متميز وتدريبات امتحانات المحافظات للشهادة الإعدادية',
-            created_at: new Date().toISOString(),
-          },
-        ];
-
-        for (const g of defaultGroups) {
-          await query(
-            `INSERT INTO class_groups (id, name, stage_id, grade_id, primary_location, sessions_per_week, schedules_json, max_capacity, notes, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              g.id,
-              g.name,
-              g.stage_id,
-              g.grade_id,
-              g.primary_location,
-              g.sessions_per_week,
-              g.schedules_json,
-              g.max_capacity,
-              g.notes,
-              g.created_at,
-              g.created_at,
-            ]
-          );
-        }
-      }
-    } catch {
-      // ignore
-    }
-
-    schemaInitialized = true;
-  })();
-
-  return schemaInitPromise;
+  // Tables are created and owned by the backend; nothing to do here.
 }
 
 export function formatArabicTimestamp(): string {
@@ -719,33 +297,16 @@ export async function loginStudentFromDb(
   phone: string,
   password: string
 ): Promise<{ student: StudentProfile; plan: StudentPlan }> {
-  await initDatabaseSchema();
-  const rows = await queryRows(
-    'SELECT * FROM students WHERE phone = ? LIMIT 1',
-    [phone.trim()]
-  );
+  const data = await apiFetch('/api/auth/login', {
+    method: 'POST',
+    body: { phone: phone.trim(), password },
+  });
+  setAuthToken(data.token);
 
-  if (rows.length === 0) {
-    throw new Error('رقم الهاتف غير مسجل في المنصة، يرجى إنشاء حساب أولًا');
-  }
+  const rows = await queryRows('SELECT * FROM students WHERE id = ?', [data.student.id]);
+  if (rows.length === 0) throw new Error('تعذر تحميل بيانات الحساب');
 
-  const row = rows[0];
-  if (row.account_status === 'rejected') {
-    throw new Error('تم حظر هذا الحساب من قِبل إدارة المنصة. لا يمكنك تسجيل الدخول.');
-  }
-
-  if (String(row.password) !== password) {
-    throw new Error('كلمة المرور غير صحيحة');
-  }
-
-  const nowStr = formatArabicTimestamp();
-  await query('UPDATE students SET last_active_at = ? WHERE id = ?', [
-    nowStr,
-    row.id,
-  ]);
-  row.last_active_at = nowStr;
-
-  const mapped = mapRowToStudent(row);
+  const mapped = mapRowToStudent(rows[0]);
   memoryCache.studentById[mapped.student.id] = mapped;
   return mapped;
 }
@@ -759,7 +320,6 @@ export async function registerStudentInDb(params: {
   selectedSlotId?: string;
   groupId?: string;
 }): Promise<{ student: StudentProfile; plan: StudentPlan }> {
-  await initDatabaseSchema();
   const {
     profile,
     password,
@@ -772,68 +332,33 @@ export async function registerStudentInDb(params: {
 
   const effectiveGroupId = groupId || profile.groupId || selectedSlotId;
 
-  const existing = await queryRows(
-    'SELECT id, account_status FROM students WHERE phone = ? LIMIT 1',
-    [profile.phone.trim()]
-  );
-  if (existing.length > 0) {
-    if (existing[0].account_status === 'rejected') {
-      throw new Error('تم حظر هذا الحساب من قِبل إدارة المنصة ولا يمكن التسجيل به.');
-    }
-    throw new Error('رقم الهاتف مسجل بالفعل، يمكنك تسجيل الدخول مباشرة');
-  }
-
-  const nowStr = formatArabicTimestamp();
-  const initialPlan: StudentPlan = {
-    ...INITIAL_STUDENT_PLAN,
-    selectedSlotIds: effectiveGroupId ? [effectiveGroupId] : (selectedSlotId ? [selectedSlotId] : []),
-    isCompleted: false,
-  };
-
-  await query(
-    `INSERT INTO students (
-      id, full_name, gender, phone, parent_phone, password,
-      attendance_type, stage_id, grade_id, avatar_url, avatar_meta,
-      bio, account_status, subscription_paid, payment_method, payment_reference,
-      privacy_settings, student_plan, joined_at, last_active_at, group_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      profile.id,
-      profile.fullName,
-      profile.gender,
-      profile.phone.trim(),
-      profile.parentPhone.trim(),
+  const data = await apiFetch('/api/auth/register', {
+    method: 'POST',
+    body: {
+      fullName: profile.fullName,
+      gender: profile.gender,
+      phone: profile.phone.trim(),
+      parentPhone: profile.parentPhone.trim(),
       password,
-      profile.attendanceType,
-      profile.stageId,
-      profile.gradeId,
-      profile.avatarUrl || null,
-      avatarMeta || null,
-      profile.bio || null,
-      'pending_approval',
-      profile.subscriptionPaid ? 1 : 0,
-      paymentMethod || null,
-      paymentReference || null,
-      JSON.stringify(profile.privacySettings),
-      JSON.stringify(initialPlan),
-      nowStr,
-      nowStr,
-      effectiveGroupId || null,
-    ]
-  );
+      attendanceType: profile.attendanceType,
+      stageId: profile.stageId,
+      gradeId: profile.gradeId,
+      bio: profile.bio || undefined,
+      avatarUrl: profile.avatarUrl || undefined,
+      avatarMeta: avatarMeta || undefined,
+      paymentMethod: paymentMethod || undefined,
+      paymentReference: paymentReference || undefined,
+      groupId: effectiveGroupId || undefined,
+    },
+  });
+  setAuthToken(data.token);
 
-  const created: StudentProfile = {
-    ...profile,
-    groupId: effectiveGroupId,
-    sessionSlotId: effectiveGroupId,
-    accountStatus: 'pending_approval',
-    joinedAt: nowStr,
-    lastActiveAt: nowStr,
-  };
+  const rows = await queryRows('SELECT * FROM students WHERE id = ?', [data.student.id]);
+  if (rows.length === 0) throw new Error('تعذر إتمام التسجيل');
 
-  const result = { student: created, plan: initialPlan };
-  memoryCache.studentById[created.id] = result;
-  return result;
+  const mapped = mapRowToStudent(rows[0]);
+  memoryCache.studentById[mapped.student.id] = mapped;
+  return mapped;
 }
 
 export async function fetchStudentByIdFromDb(
@@ -984,11 +509,10 @@ export async function updateStudentPasswordInDb(
   studentId: string,
   newPassword: string
 ): Promise<void> {
-  await initDatabaseSchema();
-  await query('UPDATE students SET password = ? WHERE id = ?', [
-    newPassword.trim(),
-    studentId,
-  ]);
+  await apiFetch('/api/auth/change-password', {
+    method: 'POST',
+    body: { studentId, newPassword: newPassword.trim() },
+  });
   clearMemoryCache();
 }
 
@@ -996,13 +520,15 @@ export async function verifyStudentPasswordInDb(
   studentId: string,
   password: string
 ): Promise<boolean> {
-  await initDatabaseSchema();
-  const rows = await queryRows(
-    'SELECT password FROM students WHERE id = ? LIMIT 1',
-    [studentId]
-  );
-  if (rows.length === 0) return false;
-  return String(rows[0].password) === password.trim();
+  try {
+    const data = await apiFetch('/api/auth/verify-password', {
+      method: 'POST',
+      body: { password: password.trim() },
+    });
+    return Boolean(data?.ok);
+  } catch {
+    return false;
+  }
 }
 
 // ==========================================
@@ -1856,21 +1382,19 @@ export async function addForumCommentInDb(params: {
 export async function verifyTeacherPasswordInDb(
   password: string
 ): Promise<boolean> {
-  await initDatabaseSchema();
   const clean = password.trim();
   if (!clean) return false;
 
-  const accountRows = await queryRows(
-    'SELECT id FROM teacher_account WHERE password = ? LIMIT 1',
-    [clean]
-  );
-  if (accountRows.length > 0) return true;
-
-  const settingRows = await queryRows(
-    'SELECT key FROM platform_settings WHERE key = ? AND value = ? LIMIT 1',
-    ['teacher_password', clean]
-  );
-  return settingRows.length > 0;
+  try {
+    const data = await apiFetch('/api/auth/staff-login', {
+      method: 'POST',
+      body: { password: clean },
+    });
+    setAuthToken(data.token);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function updateTeacherPasswordInDb(
@@ -1922,28 +1446,18 @@ const LOCAL_ADMINS_KEY = 'nibras_platform_admins_v1';
 const LOCAL_GATE_KEY = 'nibras_gate_security_code_v1';
 
 export async function verifyGateSecurityCode(code: string): Promise<boolean> {
-  await initDatabaseSchema();
   const clean = code.trim();
   if (!clean) return false;
 
   try {
-    const rows = await queryRows(
-      'SELECT value FROM platform_settings WHERE key = ? LIMIT 1',
-      ['gate_security_code']
-    );
-    if (rows.length > 0 && rows[0].value) {
-      return String(rows[0].value).trim() === clean;
-    }
+    const data = await apiFetch('/api/auth/gate', {
+      method: 'POST',
+      body: { code: clean },
+    });
+    return Boolean(data?.ok);
   } catch {
-    // fallback
+    return false;
   }
-
-  const cached = localStorage.getItem(LOCAL_GATE_KEY);
-  if (cached) {
-    return cached.trim() === clean;
-  }
-  // Default code if none is stored
-  return clean === '123456';
 }
 
 export async function updateGateSecurityCode(newCode: string): Promise<void> {
@@ -1986,79 +1500,43 @@ export async function loginAdminAccount(
   username: string,
   pass: string
 ): Promise<AdminAccount | null> {
-  await initDatabaseSchema();
   const cleanUser = username.trim().toLowerCase();
   const cleanPass = pass.trim();
   if (!cleanUser || !cleanPass) return null;
 
   try {
-    const rows = await queryRows(
-      'SELECT id, name, job_title, username, password, is_super_admin, permissions_json, permission_grants_json, created_at, updated_at FROM platform_admins WHERE LOWER(username) = ? LIMIT 1',
-      [cleanUser]
-    );
-    if (rows.length > 0) {
-      const row = rows[0];
-      if (String(row.password) === cleanPass) {
-        return {
-          id: String(row.id),
-          name: String(row.name),
-          jobTitle: String(row.job_title),
-          username: String(row.username),
-          isSuperAdmin: Number(row.is_super_admin) === 1,
-          permissions: safeJsonParse<AdminPermission[]>(
-            String(row.permissions_json || ''),
-            []
-          ),
-          permissionGrants: safeJsonParse<AdminPermissionGrant[]>(
-            String(row.permission_grants_json || ''),
-            []
-          ),
-          createdAt: String(row.created_at || ''),
-          updatedAt: row.updated_at ? String(row.updated_at) : undefined,
-        };
-      }
-    }
+    const data = await apiFetch('/api/auth/admin-login', {
+      method: 'POST',
+      body: { username: cleanUser, password: cleanPass },
+    });
+    setAuthToken(data.token);
+    const admin = data.admin;
+    return {
+      id: String(admin.id),
+      name: String(admin.name || ''),
+      jobTitle: String(admin.jobTitle || ''),
+      username: String(admin.username || ''),
+      isSuperAdmin: Boolean(admin.isSuperAdmin),
+      permissions: Array.isArray(admin.permissions) ? admin.permissions : [],
+      permissionGrants: Array.isArray(admin.permissionGrants) ? admin.permissionGrants : [],
+      createdAt: String(admin.createdAt || ''),
+      updatedAt: admin.updatedAt ? String(admin.updatedAt) : undefined,
+    } as AdminAccount;
   } catch {
-    // fallback
+    // Fall back to the locally cached admin list when the backend is unreachable.
   }
 
-  // Check localStorage cache fallback
   try {
     const raw = localStorage.getItem(LOCAL_ADMINS_KEY);
     if (raw) {
       const parsed: AdminAccount[] = JSON.parse(raw);
-      const match = parsed.find(
-        (a) => a.username.toLowerCase() === cleanUser && a.password === cleanPass
+      const found = parsed.find(
+        (item) => item.username.trim().toLowerCase() === cleanUser && item.password === cleanPass
       );
-      if (match) return match;
+      if (found) return found;
     }
   } catch {
     // ignore
-  }
-
-  // Fallback for default master account if DB was fresh
-  if (cleanUser === 'admin' && cleanPass === 'admin') {
-    return {
-      id: 'super-admin-1',
-      name: 'مستر حمادة معتوق',
-      jobTitle: 'المسؤول العام',
-      username: 'admin',
-      isSuperAdmin: true,
-      permissions: [
-        'sessions',
-        'assignments',
-        'trainings',
-        'exams',
-        'attendance',
-        'groups',
-        'access_requests',
-        'payment_requests',
-        'settings',
-        'admins',
-      ],
-      permissionGrants: [],
-      createdAt: new Date().toISOString(),
-    };
   }
 
   return null;
