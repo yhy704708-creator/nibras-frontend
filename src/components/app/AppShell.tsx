@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bell,
   BookOpen,
@@ -50,6 +50,8 @@ import {
   StatusCheckOutcome,
   useStatusRefreshCooldown,
 } from '../../hooks/useStatusRefreshCooldown';
+import { StudentPaymentJourney } from '../auth/StudentPaymentJourney';
+import { fetchPlatformSettingsMapFromDb } from '../../services/db';
 
 interface AppShellProps {
   theme: ThemeMode;
@@ -183,6 +185,14 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [isLearningFullScreen, setIsLearningFullScreen] = useState<boolean>(false);
   const [isTrainingFullScreen, setIsTrainingFullScreen] = useState<boolean>(false);
   const [isReplanWizardOpen, setIsReplanWizardOpen] = useState<boolean>(false);
+  const [isPaymentJourneyOpen, setIsPaymentJourneyOpen] = useState(false);
+  const [paymentSettings, setPaymentSettings] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let active = true;
+    fetchPlatformSettingsMapFromDb().then((settings) => { if (active && settings) setPaymentSettings(settings); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const {
     secondsRemaining: cooldownSeconds,
@@ -200,6 +210,9 @@ export const AppShell: React.FC<AppShellProps> = ({
   const isPending =
     student.accountStatus === 'pending_approval' ||
     student.accountStatus === 'rejected';
+  const isSubscriptionUnpaid = !isPending && student.subscriptionPaid !== true;
+  const isLockedBySubscription = isSubscriptionUnpaid &&
+    (activeTab === 'learning' || activeTab === 'trainings');
 
   // Resolve student's GradeConfig dynamically from PlatformConfig + real DB slots
   const allGrades = platformConfig.stages.flatMap((s) => s.grades);
@@ -249,6 +262,25 @@ export const AppShell: React.FC<AppShellProps> = ({
         onCancelReplan={
           isReplanWizardOpen ? () => setIsReplanWizardOpen(false) : undefined
         }
+      />
+    );
+  }
+
+  if (isPaymentJourneyOpen) {
+    return (
+      <StudentPaymentJourney
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        student={student}
+        studentPlan={studentPlan}
+        gradeObj={studentGradeConfig}
+        platformConfig={platformConfig}
+        dbSettings={paymentSettings}
+        onBackToRegistration={() => setIsPaymentJourneyOpen(false)}
+        onPaymentApprovedAndComplete={(profile) => {
+          onUpdateStudent({ ...profile, subscriptionPaid: true });
+          setIsPaymentJourneyOpen(false);
+        }}
       />
     );
   }
@@ -339,7 +371,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               const Icon = item.icon;
               const isActive =
                 !showUpdatesPage && !isAiWorkspaceOpen && activeTab === item.id;
-              const isLocked = isPending && item.id !== 'home';
+              const isLocked = (isPending && item.id !== 'home') || (isSubscriptionUnpaid && (item.id === 'learning' || item.id === 'trainings'));
 
               return (
                 <React.Fragment key={item.id}>
@@ -667,7 +699,9 @@ export const AppShell: React.FC<AppShellProps> = ({
                 />
               )}
 
-              {activeTab === 'learning' && (
+              {activeTab === 'learning' && (isLockedBySubscription ? (
+                <SubscriptionGate onPay={() => setIsPaymentJourneyOpen(true)} />
+              ) : (
                 <LearningTab
                   student={student}
                   studentPlan={studentPlan}
@@ -696,16 +730,18 @@ export const AppShell: React.FC<AppShellProps> = ({
                   onOpenAiAssistant={(prompt) => handleOpenAiWorkspace(prompt)}
                   onFullScreenChange={setIsLearningFullScreen}
                 />
-              )}
+              ))}
 
-              {activeTab === 'trainings' && (
+              {activeTab === 'trainings' && (isLockedBySubscription ? (
+                <SubscriptionGate onPay={() => setIsPaymentJourneyOpen(true)} />
+              ) : (
                 <TrainingsTab
                   gradeConfig={studentGradeConfig}
                   curriculumNodes={activeCurriculumNodes}
                   onUpdateNodeStatus={onUpdateCurriculumNodeStatus}
                   onFullScreenChange={setIsTrainingFullScreen}
                 />
-              )}
+              ))}
 
               {activeTab === 'forum' && (
                 <ForumTab
@@ -738,6 +774,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     onUpdateProfile={onUpdateStudent}
                     onUpdateStudentPlan={onUpdateStudentPlan}
                     onNavigateTab={handleSelectTab}
+                    onOpenPayment={() => setIsPaymentJourneyOpen(true)}
                     onOpenSchedule={() => {
                       setShowUpdatesPage(false);
                       setLearningInitialSection('schedule');
@@ -776,7 +813,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         {NAV_TABS.map((item) => {
           const Icon = item.icon;
           const isActive = !showUpdatesPage && activeTab === item.id;
-          const isLocked = isPending && item.id !== 'home';
+          const isLocked = (isPending && item.id !== 'home') || (isSubscriptionUnpaid && (item.id === 'learning' || item.id === 'trainings'));
 
           return (
             <button
@@ -809,3 +846,23 @@ export const AppShell: React.FC<AppShellProps> = ({
     </div>
   );
 };
+
+
+const SubscriptionGate: React.FC<{ onPay: () => void }> = ({ onPay }) => (
+  <section className="min-h-[60vh] flex items-center justify-center px-4 py-10">
+    <div className="relative w-full max-w-lg overflow-hidden rounded-[2rem] border border-teal-200 bg-white p-7 text-center shadow-xl shadow-teal-950/5 dark:border-teal-900/70 dark:bg-slate-900 sm:p-10">
+      <div className="pointer-events-none absolute -right-16 -top-20 h-52 w-52 rounded-full bg-teal-400/15 blur-3xl" />
+      <div className="relative mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+        <Lock className="h-7 w-7" />
+      </div>
+      <p className="mb-2 text-xs font-bold uppercase tracking-[.2em] text-teal-700 dark:text-teal-300">Nibras Plus</p>
+      <h1 className="text-2xl font-black text-slate-900 dark:text-white">افتح محتوى التعلم</h1>
+      <p className="mx-auto mt-3 max-w-sm text-sm leading-7 text-slate-600 dark:text-slate-300">
+        الحصص والواجبات والاختبارات والتدريبات متاحة مع الاشتراك. ابدأ طلب الدفع من صفحة آمنة، وسيظهر لك وضع المراجعة هنا.
+      </p>
+      <button type="button" onClick={onPay} className="mt-7 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-teal-700 px-5 text-sm font-bold text-white shadow-lg shadow-teal-900/15 transition hover:bg-teal-800 sm:w-auto">
+        <Sparkles className="h-4 w-4" /> ابدأ الاشتراك
+      </button>
+    </div>
+  </section>
+);

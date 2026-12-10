@@ -10,6 +10,7 @@ import {
   ClipboardCheck,
   Clock,
   Copy,
+  CreditCard,
   Download,
   Edit3,
   Eye,
@@ -75,6 +76,7 @@ export interface AccountPageProps {
   onOpenSessions?: () => void;
   onOpenAssignments?: () => void;
   onOpenExams?: () => void;
+  onOpenPayment?: () => void;
   onLogout: () => void;
 }
 
@@ -97,6 +99,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   onOpenSessions,
   onOpenAssignments,
   onOpenExams,
+  onOpenPayment,
   onLogout,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -454,6 +457,26 @@ export const AccountPage: React.FC<AccountPageProps> = ({
               {student.subscriptionPaid ? 'مشترك مفعّل' : 'حساب عادي'}
             </span>
           </div>
+        </div>
+      </section>
+
+      {/* Subscription and payment center */}
+      <section className={`relative overflow-hidden rounded-3xl border p-5 sm:p-6 ${student.subscriptionPaid ? 'border-emerald-200 bg-gradient-to-l from-emerald-50 to-white dark:border-emerald-900/50 dark:from-emerald-950/30 dark:to-slate-900' : 'border-teal-200 bg-gradient-to-l from-teal-50 to-white dark:border-teal-900/50 dark:from-teal-950/30 dark:to-slate-900'}`}>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${student.subscriptionPaid ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300' : 'bg-teal-100 text-teal-700 dark:bg-teal-900/50 dark:text-teal-300'}`}>
+              <CreditCard className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-black text-slate-900 dark:text-white">الاشتراك والدفع</h2>
+              <p className="mt-1 text-xs leading-6 text-slate-600 dark:text-slate-300">
+                {student.subscriptionPaid ? 'اشتراكك مفعّل. يمكنك مراجعة حالة الدفع أو إرسال إثبات جديد.' : 'حسابك جاهز، لكن المحتوى التعليمي يحتاج تفعيل الاشتراك.'}
+              </p>
+            </div>
+          </div>
+          <button type="button" onClick={onOpenPayment} className="min-h-11 shrink-0 rounded-xl bg-teal-700 px-5 text-sm font-bold text-white transition hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2">
+            {student.subscriptionPaid ? 'عرض حالة الاشتراك' : 'إتمام الاشتراك'}
+          </button>
         </div>
       </section>
 

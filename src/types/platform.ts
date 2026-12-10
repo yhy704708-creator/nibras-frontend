@@ -182,6 +182,8 @@ export interface StudentProfile {
   accountStatus: AccountStatus;
   rejectionReason?: string;
   subscriptionPaid?: boolean;
+  subscriptionExpiresAt?: string;
+  subscriptionStartsAt?: string;
   paymentMethod?: string;
   paymentReference?: string;
   joinedAt: string;

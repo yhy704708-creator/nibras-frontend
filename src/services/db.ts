@@ -59,6 +59,8 @@ export function clearAuthToken(): void {
 
 const API_ERROR_MESSAGES: Record<string, string> = {
   phone_taken: 'رقم الهاتف مسجل بالفعل، يمكنك تسجيل الدخول مباشرة',
+  group_required: 'اختر مجموعة حضورية قبل إنشاء الحساب',
+  group_unavailable: 'المجموعة المختارة لم تعد متاحة لهذا الصف، حدّث القائمة واختر مجموعة أخرى',
   invalid_credentials: 'رقم الهاتف أو كلمة المرور غير صحيحة',
   unauthenticated: 'انتهت الجلسة، يرجى تسجيل الدخول من جديد',
   forbidden: 'لا تملك صلاحية لهذا الإجراء',
@@ -189,7 +191,7 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
 
 function normalizeStatus(raw: string | null | undefined): AccountStatus {
   const lower = (raw || '').toLowerCase();
-  if (lower === 'approved') return 'approved';
+  if (lower === 'approved' || lower === 'active') return 'approved';
   if (lower === 'rejected') return 'rejected';
   return 'pending_approval';
 }
@@ -245,7 +247,10 @@ export function mapRowToStudent(row: Record<string, any>): {
     avatarMeta: row.avatar_meta ? String(row.avatar_meta) : undefined,
     bio: row.bio ? String(row.bio) : undefined,
     accountStatus: normalizeStatus(row.account_status),
+    rejectionReason: row.rejection_reason ? String(row.rejection_reason) : undefined,
     subscriptionPaid: Boolean(Number(row.subscription_paid)),
+    subscriptionExpiresAt: row.subscription_expires_at ? String(row.subscription_expires_at) : undefined,
+    subscriptionStartsAt: row.subscription_starts_at ? String(row.subscription_starts_at) : undefined,
     paymentMethod: row.payment_method ? String(row.payment_method) : undefined,
     paymentReference: row.payment_reference
       ? String(row.payment_reference)
@@ -414,18 +419,10 @@ export async function fetchStudentApprovalSnapshotFromDb(
         ? String(payRows[0].rejection_reason)
         : undefined;
 
-      // Keep student row synchronized if payment request was already marked approved
-      if (
-        paymentRequestStatus === 'approved' &&
-        studentRecord.student.accountStatus !== 'approved'
-      ) {
-        studentRecord.student.accountStatus = 'approved';
+      // Payment review is independent from account-access approval. Never infer
+      // accountStatus from a payment decision on the client.
+      if (paymentRequestStatus === 'approved') {
         studentRecord.student.subscriptionPaid = true;
-      } else if (
-        paymentRequestStatus === 'rejected' &&
-        studentRecord.student.accountStatus === 'pending_approval'
-      ) {
-        studentRecord.student.accountStatus = 'rejected';
       }
     }
   } catch {
@@ -436,7 +433,10 @@ export async function fetchStudentApprovalSnapshotFromDb(
     student: studentRecord.student,
     plan: studentRecord.plan,
     paymentRequestStatus,
-    rejectionReason,
+    rejectionReason:
+      studentRecord.student.accountStatus === 'rejected'
+        ? studentRecord.student.rejectionReason || rejectionReason
+        : rejectionReason,
   };
 }
 
@@ -465,7 +465,6 @@ export async function updateStudentProfileInDb(
       avatar_url = ?,
       avatar_meta = ?,
       bio = ?,
-      account_status = ?,
       privacy_settings = ?,
       last_active_at = ?
     WHERE id = ?`,
@@ -478,7 +477,6 @@ export async function updateStudentProfileInDb(
       nextStudent.avatarUrl || null,
       nextStudent.avatarMeta || null,
       nextStudent.bio || null,
-      nextStudent.accountStatus,
       JSON.stringify(nextStudent.privacySettings),
       formatArabicTimestamp(),
       studentId,
@@ -2264,49 +2262,56 @@ export async function fetchTeacherAdminBundle(): Promise<TeacherAdminDataBundle>
 
 export async function updateStudentStatusByTeacher(
   studentId: string,
-  status: AccountStatus
+  status: AccountStatus,
+  rejectionReason?: string
 ): Promise<void> {
   const dbStatusValue =
     status === 'approved'
-      ? 'Approved'
+      ? 'approved'
       : status === 'rejected'
-      ? 'Rejected'
+      ? 'rejected'
       : 'pending_approval';
-  await query('UPDATE students SET account_status = ? WHERE id = ?', [
+  const reason = status === 'rejected' ? rejectionReason?.trim() || null : null;
+  await query('UPDATE students SET account_status = ?, rejection_reason = ? WHERE id = ?', [
     dbStatusValue,
+    reason,
     studentId,
   ]);
   if (memoryCache.studentById[studentId]) {
     memoryCache.studentById[studentId].student.accountStatus = status;
+    memoryCache.studentById[studentId].student.rejectionReason = reason || undefined;
   }
+  clearMemoryCache();
 }
 
 export async function updateStudentPaymentStatusByTeacher(
   studentId: string,
   isPaid: boolean,
-  accountStatus?: AccountStatus
+  _legacyAccountStatus?: AccountStatus
 ): Promise<void> {
-  if (accountStatus) {
-    const dbStatusValue =
-      accountStatus === 'approved'
-        ? 'Approved'
-        : accountStatus === 'rejected'
-        ? 'Rejected'
-        : 'pending_approval';
+  if (isPaid) {
+    // Calculate subscription expiry: 30 days from now
+    const now = new Date();
+    const expiresAt = new Date(now);
+    expiresAt.setDate(expiresAt.getDate() + 30);
+    
+    const startsAtISO = now.toISOString();
+    const expiresAtISO = expiresAt.toISOString();
+
     await query(
-      'UPDATE students SET subscription_paid = ?, account_status = ? WHERE id = ?',
-      [isPaid ? 1 : 0, dbStatusValue, studentId]
+      'UPDATE students SET subscription_paid = 1, subscription_starts_at = ?, subscription_expires_at = ? WHERE id = ?',
+      [startsAtISO, expiresAtISO, studentId]
     );
+
+    if (memoryCache.studentById[studentId]) {
+      memoryCache.studentById[studentId].student.subscriptionPaid = true;
+      memoryCache.studentById[studentId].student.subscriptionStartsAt = startsAtISO;
+      memoryCache.studentById[studentId].student.subscriptionExpiresAt = expiresAtISO;
+    }
   } else {
-    await query('UPDATE students SET subscription_paid = ? WHERE id = ?', [
-      isPaid ? 1 : 0,
-      studentId,
-    ]);
-  }
-  if (memoryCache.studentById[studentId]) {
-    memoryCache.studentById[studentId].student.subscriptionPaid = isPaid;
-    if (accountStatus) {
-      memoryCache.studentById[studentId].student.accountStatus = accountStatus;
+    await query('UPDATE students SET subscription_paid = 0 WHERE id = ?', [studentId]);
+    if (memoryCache.studentById[studentId]) {
+      memoryCache.studentById[studentId].student.subscriptionPaid = false;
     }
   }
   clearMemoryCache();
@@ -2389,13 +2394,12 @@ export async function createOrUpdatePaymentRequestInDb(params: {
     );
   }
 
-  // Also sync student table payment fields
+  // Payment review and account-access approval are independent decisions.
   await query(
     `UPDATE students SET
       payment_method = ?,
       payment_reference = ?,
-      subscription_paid = 0,
-      account_status = 'pending_approval'
+      subscription_paid = 0
     WHERE id = ?`,
     [params.paymentMethod, params.senderNumber.trim(), params.studentId]
   );
@@ -2491,40 +2495,38 @@ export async function updatePaymentRequestStatusByTeacher(params: {
   );
 
   if (params.status === 'approved') {
+    // Calculate subscription expiry: 30 days from now
+    const now = new Date();
+    const expiresAt = new Date(now);
+    expiresAt.setDate(expiresAt.getDate() + 30);
+    
+    const startsAtISO = now.toISOString();
+    const expiresAtISO = expiresAt.toISOString();
+
     await query(
-      `UPDATE students SET
-        subscription_paid = 1,
-        account_status = 'approved'
-      WHERE id = ?`,
-      [params.studentId]
+      `UPDATE students SET subscription_paid = 1, subscription_starts_at = ?, subscription_expires_at = ? WHERE id = ?`,
+      [startsAtISO, expiresAtISO, params.studentId]
     );
     if (memoryCache.studentById[params.studentId]) {
       memoryCache.studentById[params.studentId].student.subscriptionPaid = true;
-      memoryCache.studentById[params.studentId].student.accountStatus = 'approved';
+      memoryCache.studentById[params.studentId].student.subscriptionStartsAt = startsAtISO;
+      memoryCache.studentById[params.studentId].student.subscriptionExpiresAt = expiresAtISO;
     }
   } else if (params.status === 'rejected') {
     await query(
-      `UPDATE students SET
-        subscription_paid = 0,
-        account_status = 'rejected'
-      WHERE id = ?`,
+      `UPDATE students SET subscription_paid = 0 WHERE id = ?`,
       [params.studentId]
     );
     if (memoryCache.studentById[params.studentId]) {
       memoryCache.studentById[params.studentId].student.subscriptionPaid = false;
-      memoryCache.studentById[params.studentId].student.accountStatus = 'rejected';
     }
   } else if (params.status === 'resubmit_needed') {
     await query(
-      `UPDATE students SET
-        subscription_paid = 0,
-        account_status = 'pending_approval'
-      WHERE id = ?`,
+      `UPDATE students SET subscription_paid = 0 WHERE id = ?`,
       [params.studentId]
     );
     if (memoryCache.studentById[params.studentId]) {
       memoryCache.studentById[params.studentId].student.subscriptionPaid = false;
-      memoryCache.studentById[params.studentId].student.accountStatus = 'pending_approval';
     }
   }
 
@@ -3509,3 +3511,27 @@ export async function deleteStudentAiConversationFromDb(
   }
 }
 
+
+// ==========================================
+// Forum Moderation Functions
+// ==========================================
+
+export async function pinForumPost(postId: string, pinned: boolean): Promise<void> {
+  await query('UPDATE forum_posts SET is_pinned = ? WHERE id = ?', [pinned ? 1 : 0, postId]);
+  clearMemoryCache();
+}
+
+export async function deleteForumPost(postId: string): Promise<void> {
+  await query('DELETE FROM forum_posts WHERE id = ?', [postId]);
+  clearMemoryCache();
+}
+
+export async function deleteForumComment(commentId: string): Promise<void> {
+  await query('DELETE FROM forum_comments WHERE id = ?', [commentId]);
+  clearMemoryCache();
+}
+
+export async function deleteForumCommentsByPost(postId: string): Promise<void> {
+  await query('DELETE FROM forum_comments WHERE post_id = ?', [postId]);
+  clearMemoryCache();
+}

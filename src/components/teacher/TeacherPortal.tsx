@@ -11,6 +11,7 @@ import {
   ClipboardList,
   Clock,
   CreditCard,
+  Copy,
   Edit3,
   Eye,
   EyeOff,
@@ -23,6 +24,8 @@ import {
   Lock,
   LogOut,
   Menu,
+  MessageSquare,
+  Pin,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -55,17 +58,23 @@ import {
   createTrainingNodeByTeacher,
   deleteAdminAccount,
   deleteExamByTeacher,
+  deleteForumComment,
+  deleteForumCommentsByPost,
+  deleteForumPost,
   deleteStudentByTeacher,
   deleteTrainingNodeByTeacher,
   fetchAdminAccounts,
   fetchTeacherAdminBundle,
   loginAdminAccount,
+  pinForumPost,
+  queryRows,
   saveAdminAccount,
   savePlatformSettingInDb,
   TeacherAdminDataBundle,
   updateAdminCredentials,
   updateGateSecurityCode,
   updateStudentPaymentStatusByTeacher,
+  updatePaymentRequestStatusByTeacher,
   updateStudentStatusByTeacher,
   verifyGateSecurityCode,
 } from '../../services/db';
@@ -106,6 +115,7 @@ type AdminSectionId =
   | 'groups'
   | 'access_requests'
   | 'payment_requests'
+  | 'forum'
   | 'settings'
   | 'admins'
   | 'account_edit';
@@ -226,6 +236,9 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   // طلبات الدخول (Access Requests) Filter & Group Scope
   const [selectedStudentForReview, setSelectedStudentForReview] =
     useState<StudentProfile | null>(null);
+  const [studentReviewStep, setStudentReviewStep] = useState<1 | 2 | 3>(1);
+  const [showAccessRejectionForm, setShowAccessRejectionForm] = useState(false);
+  const [accessRejectionReason, setAccessRejectionReason] = useState('');
   const [requestsFilter, setRequestsFilter] = useState<
     'pending_approval' | 'all' | 'approved' | 'rejected'
   >('pending_approval');
@@ -241,6 +254,8 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   const [focusedPaymentStudentId, setFocusedPaymentStudentId] = useState<string | null>(null);
   const [confirmDeletePayId, setConfirmDeletePayId] = useState<string | null>(null);
   const [expandedReceiptId, setExpandedReceiptId] = useState<string | null>(null);
+  const [paymentDecisionTarget, setPaymentDecisionTarget] = useState<string | null>(null);
+  const [paymentDecisionReason, setPaymentDecisionReason] = useState('');
   const [payFee, setPayFee] = useState<string>('200');
   const [payMode, setPayMode] = useState<'always' | 'disabled' | 'scheduled'>('always');
   const [payTarget, setPayTarget] = useState<'all' | 'online_only'>('all');
@@ -295,6 +310,13 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
       explanation: '',
     },
   ]);
+
+  // المنتدى (Forum) Moderation State
+  const [forumPosts, setForumPosts] = useState<any[]>([]);
+  const [forumComments, setForumComments] = useState<any[]>([]);
+  const [forumFilterGrade, setForumFilterGrade] = useState<string>('all');
+  const [forumSearchQuery, setForumSearchQuery] = useState<string>('');
+  const [confirmDeleteForumPostId, setConfirmDeleteForumPostId] = useState<string | null>(null);
 
   // الإعدادات (Settings) State
   const [subscriptionMonthlyFee, setSubscriptionMonthlyFee] = useState<string>('200');
@@ -593,6 +615,15 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
     return bundle?.groups?.find((g) => g.id === groupId)?.name;
   };
 
+  const copyReviewText = async (text: string, label = 'تم نسخ البيانات') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(label);
+    } catch {
+      showToast('تعذر النسخ من هذا المتصفح');
+    }
+  };
+
   const allStudents = bundle?.students || [];
   const scopedAccessPaymentStudents = useMemo(
     () =>
@@ -740,6 +771,11 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
               id: 'payment_requests' as const,
               title: 'طلبات الدفع',
               icon: CreditCard,
+            },
+            {
+              id: 'forum' as const,
+              title: 'المنتدى',
+              icon: MessageSquare,
             },
           ]
         : []),
@@ -1558,6 +1594,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                         type="button"
                         onClick={() => {
                           setSelectedStudentForReview(st.student);
+                          setStudentReviewStep(1);
                           setActiveSection('access_requests');
                         }}
                         className="text-teal-700 dark:text-teal-400 font-bold hover:underline cursor-pointer"
@@ -2249,73 +2286,61 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                     </div>
                   </div>
 
-                  {!selectedStudentForReview.subscriptionPaid && (
-                    <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2 text-xs">
-                      <span className="font-bold text-amber-800 dark:text-amber-300">
-                        يجب تأكيد الدفع أولاً قبل قبول دخول الطالب.
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFocusedPaymentStudentId(selectedStudentForReview.id);
-                          setPaySelectedGroup(null);
-                          setPaymentSubTab('requests');
-                          setPaymentFilter('all');
-                          setSelectedStudentForReview(null);
-                          setActiveSection('payment_requests');
-                        }}
-                        className="h-8 px-3 rounded-lg bg-amber-600 text-white font-bold cursor-pointer shrink-0"
-                      >
-                        تأكيد الدفع
-                      </button>
+                  <div className="grid grid-cols-3 gap-2" aria-label="خطوات مراجعة بيانات الطالب">
+                    {(['بيانات التواصل', 'المجموعة والدراسة', 'قرار الطلب'] as const).map((label, index) => {
+                      const number = (index + 1) as 1 | 2 | 3;
+                      return (
+                        <button key={label} type="button" onClick={() => setStudentReviewStep(number)} className={`min-h-11 rounded-xl px-2 text-[11px] sm:text-xs font-bold transition ${studentReviewStep === number ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300'}`}>
+                          <span className="me-1 opacity-70">{number}.</span>{label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => copyReviewText([
+                      `اسم الطالب: ${selectedStudentForReview.fullName}`,
+                      `هاتف الطالب: ${selectedStudentForReview.phone}`,
+                      `هاتف ولي الأمر: ${selectedStudentForReview.parentPhone}`,
+                      `المرحلة والصف: ${getStageTitle(selectedStudentForReview.stageId)} — ${getGradeTitle(selectedStudentForReview.gradeId)}`,
+                      `المجموعة: ${getGroupName(selectedStudentForReview.groupId || selectedStudentForReview.sessionSlotId) || 'غير مسجل'}`,
+                      `الحضور: ${selectedStudentForReview.attendanceType === 'in_person' ? 'حضوري' : 'أونلاين'}`,
+                    ].join('\n'), 'تم نسخ بيانات الطالب كاملة')}
+                    className="min-h-10 w-full rounded-xl border border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-900 dark:bg-teal-950/50 dark:text-teal-200 text-xs font-bold inline-flex items-center justify-center gap-2"
+                  >
+                    <Copy className="h-4 w-4" /> نسخ بيانات الطالب كاملة
+                  </button>
+
+                  {studentReviewStep === 1 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
+                        <span className="text-slate-400">رقم موبايل الطالب</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <p dir="ltr" className="font-mono font-bold text-sm text-right text-slate-900 dark:text-white">{selectedStudentForReview.phone}</p>
+                          <button type="button" onClick={() => copyReviewText(selectedStudentForReview.phone, 'تم نسخ رقم الطالب')} className="p-2 rounded-lg bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300"><Copy className="w-4 h-4" /></button>
+                        </div>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
+                        <span className="text-slate-400">رقم موبايل ولي الأمر</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <p dir="ltr" className="font-mono font-bold text-sm text-right text-slate-900 dark:text-white">{selectedStudentForReview.parentPhone}</p>
+                          <button type="button" onClick={() => copyReviewText(selectedStudentForReview.parentPhone, 'تم نسخ رقم ولي الأمر')} className="p-2 rounded-lg bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300"><Copy className="w-4 h-4" /></button>
+                        </div>
+                      </div>
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
-                      <span className="text-slate-400">رقم موبايل الطالب</span>
-                      <p dir="ltr" className="font-mono font-bold text-sm text-right text-slate-900 dark:text-white">
-                        {selectedStudentForReview.phone}
-                      </p>
+                  {studentReviewStep === 2 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1"><span className="text-slate-400">المرحلة والصف</span><p className="font-bold text-slate-900 dark:text-white">{getStageTitle(selectedStudentForReview.stageId)} — {getGradeTitle(selectedStudentForReview.gradeId)}</p></div>
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1"><span className="text-slate-400">المجموعة</span><p className="font-bold text-indigo-700 dark:text-indigo-400">{getGroupName(selectedStudentForReview.groupId || selectedStudentForReview.sessionSlotId) || 'غير مسجل'}</p></div>
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1"><span className="text-slate-400">النوع</span><p className="font-bold text-slate-900 dark:text-white">{selectedStudentForReview.gender === 'female' ? 'أنثى' : 'ذكر'}</p></div>
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1"><span className="text-slate-400">تاريخ التسجيل</span><p className="font-bold text-slate-900 dark:text-white">{selectedStudentForReview.joinedAt}</p></div>
                     </div>
+                  )}
 
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
-                      <span className="text-slate-400">رقم موبايل ولي الأمر</span>
-                      <p dir="ltr" className="font-mono font-bold text-sm text-right text-slate-900 dark:text-white">
-                        {selectedStudentForReview.parentPhone}
-                      </p>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
-                      <span className="text-slate-400">المرحلة والصف</span>
-                      <p className="font-bold text-slate-900 dark:text-white">
-                        {getStageTitle(selectedStudentForReview.stageId)} — {getGradeTitle(selectedStudentForReview.gradeId)}
-                      </p>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
-                      <span className="text-slate-400">المجموعة</span>
-                      <p className="font-bold text-indigo-700 dark:text-indigo-400">
-                        {getGroupName(selectedStudentForReview.groupId || selectedStudentForReview.sessionSlotId) || 'غير مسجل'}
-                      </p>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
-                      <span className="text-slate-400">النوع</span>
-                      <p className="font-bold text-slate-900 dark:text-white">
-                        {selectedStudentForReview.gender === 'female' ? 'أنثى' : 'ذكر'}
-                      </p>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
-                      <span className="text-slate-400">تاريخ التسجيل</span>
-                      <p className="font-bold text-slate-900 dark:text-white">
-                        {selectedStudentForReview.joinedAt}
-                      </p>
-                    </div>
-                  </div>
-
-                  {selectedStudentForReview.bio && (
+                  {studentReviewStep === 2 && selectedStudentForReview.bio && (
                     <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs space-y-1">
                       <span className="text-slate-400">النبذة الشخصية</span>
                       <p className="text-slate-800 dark:text-slate-200 leading-relaxed">
@@ -2324,20 +2349,33 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                     </div>
                   )}
 
+                  {studentReviewStep === 3 && showAccessRejectionForm && (
+                    <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-4 dark:border-rose-900 dark:bg-rose-950/30 space-y-3">
+                      <label className="block text-sm font-bold text-rose-900 dark:text-rose-200">سبب رفض طلب الدخول</label>
+                      <textarea value={accessRejectionReason} onChange={(event) => setAccessRejectionReason(event.target.value)} rows={3} maxLength={500} placeholder="اكتب سببًا واضحًا يظهر للطالب عند التحقق من حالة الحساب" className="w-full rounded-xl border border-rose-200 bg-white p-3 text-sm dark:border-rose-800 dark:bg-slate-900" />
+                      <div className="flex justify-end gap-2">
+                        <button type="button" onClick={() => setShowAccessRejectionForm(false)} className="min-h-10 rounded-xl bg-white px-4 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-200">إلغاء</button>
+                        <button type="button" disabled={!accessRejectionReason.trim()} onClick={async () => {
+                          await updateStudentStatusByTeacher(selectedStudentForReview.id, 'rejected', accessRejectionReason.trim());
+                          setSelectedStudentForReview({ ...selectedStudentForReview, accountStatus: 'rejected', rejectionReason: accessRejectionReason.trim() });
+                          setShowAccessRejectionForm(false);
+                          showToast(`تم رفض حساب ${selectedStudentForReview.fullName} مع توضيح السبب`);
+                          await loadAdminBundle();
+                        }} className="min-h-10 rounded-xl bg-rose-700 px-4 text-xs font-bold text-white disabled:opacity-50">تأكيد الرفض</button>
+                      </div>
+                    </div>
+                  )}
+
+                  {studentReviewStep < 3 ? (
+                    <div className="flex justify-between gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+                      {studentReviewStep === 2 && <button type="button" onClick={() => setStudentReviewStep(1)} className="min-h-11 rounded-xl px-4 text-sm font-bold text-slate-600 dark:text-slate-200">السابق</button>}
+                      <button type="button" onClick={() => setStudentReviewStep((studentReviewStep + 1) as 2 | 3)} className="min-h-11 ms-auto rounded-xl bg-teal-700 px-6 text-sm font-bold text-white">{studentReviewStep === 1 ? 'التالي: المجموعة والدراسة' : 'التالي: قرار الطلب'}</button>
+                    </div>
+                  ) : (
                   <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <button
                       type="button"
                       onClick={async () => {
-                        if (!selectedStudentForReview.subscriptionPaid) {
-                          setFocusedPaymentStudentId(selectedStudentForReview.id);
-                          setPaySelectedGroup(null);
-                          setPaymentSubTab('requests');
-                          setPaymentFilter('all');
-                          setSelectedStudentForReview(null);
-                          setActiveSection('payment_requests');
-                          showToast('تم توجيهك لطلب الدفع لمراجعته وتأكيده أولاً');
-                          return;
-                        }
                         await updateStudentStatusByTeacher(
                           selectedStudentForReview.id,
                           'approved'
@@ -2349,36 +2387,24 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                         showToast(`تمت الموافقة على حساب ${selectedStudentForReview.fullName}`);
                         await loadAdminBundle();
                       }}
-                      className={`h-11 rounded-xl text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                        selectedStudentForReview.subscriptionPaid
-                          ? 'bg-emerald-600 hover:bg-emerald-700'
-                          : 'bg-amber-600 hover:bg-amber-700'
-                      }`}
+                      className="h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       <span>
-                        {selectedStudentForReview.subscriptionPaid ? 'موافقة' : 'مراجعة الدفع أولاً'}
+                        موافقة على الحساب
                       </span>
                     </button>
 
                     <button
                       type="button"
                       onClick={async () => {
-                        await updateStudentStatusByTeacher(
-                          selectedStudentForReview.id,
-                          'rejected'
-                        );
-                        setSelectedStudentForReview({
-                          ...selectedStudentForReview,
-                          accountStatus: 'rejected',
-                        });
-                        showToast(`تم رفض حساب ${selectedStudentForReview.fullName}`);
-                        await loadAdminBundle();
+                        setShowAccessRejectionForm(true);
+                        setAccessRejectionReason('');
                       }}
                       className="h-11 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <XCircle className="w-4 h-4" />
-                      <span>رفض وحظر</span>
+                      <span>رفض الطلب</span>
                     </button>
 
                     {confirmDeleteReqId === selectedStudentForReview.id ? (
@@ -2407,6 +2433,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                       </button>
                     )}
                   </div>
+                  )}
                 </div>
               ) : (
                 /* List of Student Access Requests */
@@ -2492,7 +2519,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                               className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                             >
                               <div
-                                onClick={() => setSelectedStudentForReview(student)}
+                                onClick={() => { setSelectedStudentForReview(student); setStudentReviewStep(1); }}
                                 className="flex items-start gap-3 cursor-pointer flex-1"
                               >
                                 <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden shrink-0">
@@ -2547,7 +2574,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedStudentForReview(student)}
+                                  onClick={() => { setSelectedStudentForReview(student); setStudentReviewStep(1); }}
                                   className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
                                 >
                                   عرض
@@ -2808,18 +2835,17 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                             ) {
                               return false;
                             }
+                            const request = (bundle?.paymentRequests || []).find((item) => item.studentId === student.id);
                             if (paymentFilter === 'pending') {
-                              return (
-                                (student.paymentMethod || student.paymentReference) &&
-                                !student.subscriptionPaid &&
-                                student.accountStatus !== 'rejected'
-                              );
+                              return request
+                                ? request.status === 'pending_review' || request.status === 'resubmit_needed'
+                                : Boolean((student.paymentMethod || student.paymentReference) && !student.subscriptionPaid);
                             }
                             if (paymentFilter === 'paid') {
-                              return Boolean(student.subscriptionPaid);
+                              return request ? request.status === 'approved' : Boolean(student.subscriptionPaid);
                             }
                             if (paymentFilter === 'rejected') {
-                              return student.accountStatus === 'rejected';
+                              return request ? request.status === 'rejected' : student.accountStatus === 'rejected';
                             }
                             return Boolean(
                               student.paymentMethod || student.paymentReference || student.subscriptionPaid
@@ -2850,12 +2876,12 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {filtered.map(({ student }) => {
                               const isPaid = Boolean(student.subscriptionPaid);
-                              const isRejected = student.accountStatus === 'rejected';
                               const isFocused = focusedPaymentStudentId === student.id;
                               const grpName = getGroupName(student.groupId || student.sessionSlotId);
                               const payReq = (bundle?.paymentRequests || []).find(
                                 (pr) => pr.studentId === student.id
                               );
+                              const isRejected = payReq ? payReq.status === 'rejected' : student.accountStatus === 'rejected';
                               const isReceiptExpanded = expandedReceiptId === student.id;
 
                               return (
@@ -2898,11 +2924,13 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                                           : 'bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
                                       }`}
                                     >
-                                      {isPaid
-                                        ? 'تم الدفع والتفعيل'
+                                      {payReq?.status === 'resubmit_needed'
+                                        ? 'مطلوب إثبات جديد'
+                                        : isPaid
+                                        ? 'الدفع مقبول'
                                         : isRejected
-                                        ? 'مرفوض'
-                                        : 'بانتظار التأكيد'}
+                                        ? 'الدفع مرفوض'
+                                        : 'قيد مراجعة الدفع'}
                                     </span>
                                   </div>
 
@@ -2989,18 +3017,18 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                                       <button
                                         type="button"
                                         onClick={async () => {
-                                          await updateStudentPaymentStatusByTeacher(
-                                            student.id,
-                                            true,
-                                            'approved'
-                                          );
-                                          showToast(`تم اعتماد دفع وتفعيل ${student.fullName}`);
+                                          if (payReq) {
+                                            await updatePaymentRequestStatusByTeacher({ requestId: payReq.id, studentId: student.id, status: 'approved' });
+                                          } else {
+                                            await updateStudentPaymentStatusByTeacher(student.id, true);
+                                          }
+                                          showToast(`تم اعتماد دفع ${student.fullName}؛ حالة قبول الحساب مستقلة`);
                                           await loadAdminBundle();
                                         }}
                                         className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
                                       >
                                         <CheckCircle2 className="w-4 h-4" />
-                                        <span>تأكيد الدفع وتفعيل الحساب</span>
+                                        <span>تأكيد الدفع</span>
                                       </button>
                                     )}
 
@@ -3021,19 +3049,25 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                                     {!isRejected && (
                                       <button
                                         type="button"
-                                        onClick={async () => {
-                                          await updateStudentPaymentStatusByTeacher(
-                                            student.id,
-                                            false,
-                                            'rejected'
-                                          );
-                                          showToast(`تم رفض طلب ${student.fullName}`);
-                                          await loadAdminBundle();
+                                        onClick={() => {
+                                          setPaymentDecisionTarget(student.id);
+                                          setPaymentDecisionReason('');
                                         }}
                                         className="h-9 px-3 rounded-xl bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                                       >
                                         <XCircle className="w-3.5 h-3.5" />
-                                        <span>رفض</span>
+                                        <span>رفض / إثبات جديد</span>
+                                      </button>
+                                    )}
+
+                                    {payReq && (
+                                      <button type="button" onClick={async () => {
+                                        const note = 'تم تمديد مهلة انتظار مراجعة الدفع.';
+                                        await updatePaymentRequestStatusByTeacher({ requestId: payReq.id, studentId: student.id, status: 'pending_review', rejectionReason: note });
+                                        showToast(`تم مد مهلة الانتظار لـ ${student.fullName}`);
+                                        await loadAdminBundle();
+                                      }} className="h-9 px-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 text-xs font-semibold cursor-pointer">
+                                        مد مهلة الانتظار
                                       </button>
                                     )}
 
@@ -3075,6 +3109,27 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                                       </button>
                                     )}
                                   </div>
+                                  {paymentDecisionTarget === student.id && payReq && (
+                                    <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/80 p-3 dark:border-rose-900 dark:bg-rose-950/30 space-y-2.5">
+                                      <label className="block text-xs font-bold text-rose-800 dark:text-rose-200">سبب القرار الذي سيظهر للطالب</label>
+                                      <textarea value={paymentDecisionReason} onChange={(event) => setPaymentDecisionReason(event.target.value)} rows={2} maxLength={500} placeholder="مثال: صورة الإيصال غير واضحة أو المبلغ غير مطابق" className="w-full rounded-lg border border-rose-200 bg-white p-2.5 text-xs dark:border-rose-800 dark:bg-slate-900" />
+                                      <div className="flex flex-wrap gap-2">
+                                        <button type="button" disabled={!paymentDecisionReason.trim()} onClick={async () => {
+                                          await updatePaymentRequestStatusByTeacher({ requestId: payReq.id, studentId: student.id, status: 'rejected', rejectionReason: paymentDecisionReason.trim() });
+                                          setPaymentDecisionTarget(null);
+                                          showToast('تم رفض إثبات الدفع مع توضيح السبب');
+                                          await loadAdminBundle();
+                                        }} className="min-h-9 rounded-lg bg-rose-700 px-3 text-xs font-bold text-white disabled:opacity-50">رفض الدفع</button>
+                                        <button type="button" disabled={!paymentDecisionReason.trim()} onClick={async () => {
+                                          await updatePaymentRequestStatusByTeacher({ requestId: payReq.id, studentId: student.id, status: 'resubmit_needed', rejectionReason: paymentDecisionReason.trim() });
+                                          setPaymentDecisionTarget(null);
+                                          showToast('تم طلب إثبات دفع جديد');
+                                          await loadAdminBundle();
+                                        }} className="min-h-9 rounded-lg bg-amber-600 px-3 text-xs font-bold text-white disabled:opacity-50">طلب إثبات جديد</button>
+                                        <button type="button" onClick={() => setPaymentDecisionTarget(null)} className="min-h-9 rounded-lg bg-white px-3 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-200">إلغاء</button>
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })}
@@ -3451,6 +3506,241 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ==========================================
+              7.5. إدارة المنتدى
+             ========================================== */}
+          {activeSection === 'forum' && (
+            <div className="space-y-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+                    إدارة المنتدى
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    مراقبة وإدارة منشورات وتعليقات الطلاب
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (bundle) {
+                      setForumPosts(bundle.forumPosts || []);
+                      const comments = await queryRows('SELECT * FROM forum_comments ORDER BY rowid ASC');
+                      setForumComments(comments);
+                    }
+                  }}
+                  className="h-9 px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>تحديث</span>
+                </button>
+              </div>
+
+              {/* Filters */}
+              <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-3">
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <div className="flex-1">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                      المرحلة الدراسية
+                    </label>
+                    <select
+                      value={forumFilterGrade}
+                      onChange={(e) => setForumFilterGrade(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold focus:outline-none"
+                    >
+                      <option value="all">جميع المراحل</option>
+                      {platformConfig.stages.map((stage) =>
+                        stage.grades.map((grade) => (
+                          <option key={grade.id} value={grade.id}>
+                            {grade.shortTitle}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                  <div className="flex-1">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                      بحث
+                    </label>
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={forumSearchQuery}
+                        onChange={(e) => setForumSearchQuery(e.target.value)}
+                        placeholder="ابحث في المنشورات..."
+                        className="w-full h-10 pr-9 pl-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Posts List */}
+              <div className="space-y-3">
+                {(() => {
+                  let posts = bundle?.forumPosts || [];
+                  if (forumFilterGrade !== 'all') {
+                    posts = posts.filter((p) => p.gradeId === forumFilterGrade);
+                  }
+                  if (forumSearchQuery.trim()) {
+                    const q = forumSearchQuery.trim();
+                    posts = posts.filter(
+                      (p) =>
+                        p.title?.includes(q) ||
+                        p.content?.includes(q) ||
+                        p.authorName?.includes(q)
+                    );
+                  }
+
+                  if (posts.length === 0) {
+                    return (
+                      <div className="p-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-center">
+                        <p className="text-sm text-slate-500">لا توجد منشورات</p>
+                      </div>
+                    );
+                  }
+
+                  return posts.map((post) => {
+                    const postComments = forumComments.filter((c) => c.post_id === post.id);
+                    const isConfirmingDelete = confirmDeleteForumPostId === post.id;
+
+                    return (
+                      <div
+                        key={post.id}
+                        className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                {post.isAnonymous ? 'طالب مجهول' : post.authorName}
+                              </span>
+                              {post.isPinned && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                                  <Pin className="w-3 h-3" />
+                                  <span>مثبت</span>
+                                </span>
+                              )}
+                              <span className="text-[10px] text-slate-400">
+                                {post.createdAt}
+                              </span>
+                            </div>
+                            {post.title && (
+                              <h3 className="text-sm font-bold text-slate-900 dark:text-white mt-1">
+                                {post.title}
+                              </h3>
+                            )}
+                            <p className="text-xs text-slate-700 dark:text-slate-300 mt-1 line-clamp-2">
+                              {post.content}
+                            </p>
+                            <div className="flex items-center gap-3 mt-2 text-[10px] text-slate-500">
+                              <span>{post.likesCount} إعجاب</span>
+                              <span>{postComments.length} تعليق</span>
+                              <span>{post.visibilityScope === 'public' ? 'عام' : 'مخصص'}</span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await pinForumPost(post.id, !post.isPinned);
+                                showToast(post.isPinned ? 'تم إلغاء التثبيت' : 'تم تثبيت المنشور');
+                                if (bundle) {
+                                  const updatedPosts = await queryRows('SELECT * FROM forum_posts ORDER BY is_pinned DESC, rowid DESC');
+                                  setForumPosts(updatedPosts);
+                                }
+                              }}
+                              className="h-8 px-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Pin className="w-3.5 h-3.5" />
+                              <span>{post.isPinned ? 'إلغاء التثبيت' : 'تثبيت'}</span>
+                            </button>
+
+                            {isConfirmingDelete ? (
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await deleteForumCommentsByPost(post.id);
+                                    await deleteForumPost(post.id);
+                                    setConfirmDeleteForumPostId(null);
+                                    showToast('تم حذف المنشور وجميع تعليقاته');
+                                    if (bundle) {
+                                      const updatedPosts = await queryRows('SELECT * FROM forum_posts ORDER BY is_pinned DESC, rowid DESC');
+                                      const updatedComments = await queryRows('SELECT * FROM forum_comments ORDER BY rowid ASC');
+                                      setForumPosts(updatedPosts);
+                                      setForumComments(updatedComments);
+                                    }
+                                  }}
+                                  className="h-8 px-2.5 rounded-lg bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                                >
+                                  تأكيد
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteForumPostId(null)}
+                                  className="h-8 px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold cursor-pointer"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteForumPostId(post.id)}
+                                className="h-8 px-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>حذف</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Comments */}
+                        {postComments.length > 0 && (
+                          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                            {postComments.map((comment) => (
+                              <div
+                                key={comment.id}
+                                className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 flex items-start justify-between gap-2"
+                              >
+                                <div className="flex-1 min-w-0">
+                                  <span className="text-[11px] font-bold text-slate-900 dark:text-white">
+                                    {comment.is_anonymous ? 'مجهول' : comment.author_name}
+                                  </span>
+                                  <p className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">
+                                    {comment.content}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await deleteForumComment(comment.id);
+                                    showToast('تم حذف التعليق');
+                                    if (bundle) {
+                                      const updatedComments = await queryRows('SELECT * FROM forum_comments ORDER BY rowid ASC');
+                                      setForumComments(updatedComments);
+                                    }
+                                  }}
+                                  className="h-7 px-2 rounded-lg bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[10px] font-semibold cursor-pointer shrink-0"
+                                >
+                                  حذف
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
             </div>
           )}
 

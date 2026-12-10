@@ -207,13 +207,12 @@ export const StudentPaymentJourney: React.FC<StudentPaymentJourneyProps> = ({
       setActiveRequest(paymentReq);
     }
 
-    const isAccountApproved = snapshot?.student?.accountStatus === 'approved';
     const isPaymentApproved = paymentReq?.status === 'approved';
 
-    if (isAccountApproved || isPaymentApproved) {
+    if (isPaymentApproved) {
       const nextStudent: StudentProfile = snapshot?.student
-        ? { ...snapshot.student, accountStatus: 'approved', subscriptionPaid: true }
-        : { ...student, accountStatus: 'approved', subscriptionPaid: true };
+        ? { ...snapshot.student, subscriptionPaid: true }
+        : { ...student, subscriptionPaid: true };
       const nextPlan: StudentPlan = snapshot?.plan ||
         studentPlan || {
           isCompleted: false,
@@ -225,6 +224,13 @@ export const StudentPaymentJourney: React.FC<StudentPaymentJourneyProps> = ({
       return {
         ok: true,
         message: 'تمت الموافقة وتفعيل حسابك بنجاح!',
+      };
+    }
+
+    if (paymentReq?.status === 'resubmit_needed') {
+      return {
+        ok: true,
+        message: paymentReq.rejectionReason || 'يرجى رفع إثبات دفع جديد لمتابعة الاشتراك.',
       };
     }
 
@@ -242,8 +248,10 @@ export const StudentPaymentJourney: React.FC<StudentPaymentJourneyProps> = ({
     }
 
     return {
-      ok: false,
-      message: 'حسابك لا يزال قيد المراجعة حاليًا من قِبل الإدارة.',
+      ok: true,
+      message: snapshot?.student?.accountStatus === 'approved'
+        ? 'حسابك مقبول. حالة الدفع منفصلة وما زالت قيد المراجعة.'
+        : 'حسابك والدفع ما زالا قيد المراجعة من الإدارة.',
     };
   };
 
@@ -817,8 +825,7 @@ export const StudentPaymentJourney: React.FC<StudentPaymentJourneyProps> = ({
 
             {/* Status Card */}
             {(() => {
-              const status: PaymentRequestStatus =
-                activeRequest?.status || (student.accountStatus === 'approved' ? 'approved' : 'pending_review');
+              const status: PaymentRequestStatus = activeRequest?.status || 'pending_review';
 
               if (status === 'approved') {
                 return (
@@ -840,7 +847,7 @@ export const StudentPaymentJourney: React.FC<StudentPaymentJourneyProps> = ({
                       type="button"
                       onClick={() =>
                         onPaymentApprovedAndComplete(
-                          { ...student, accountStatus: 'approved', subscriptionPaid: true },
+                          { ...student, subscriptionPaid: true },
                           studentPlan || { isCompleted: true, weeklySessionsCount: 2, selectedSlotIds: [], weeklySchedule: [] }
                         )
                       }
@@ -853,7 +860,7 @@ export const StudentPaymentJourney: React.FC<StudentPaymentJourneyProps> = ({
                 );
               }
 
-              if (status === 'rejected') {
+              if (status === 'rejected' || status === 'resubmit_needed') {
                 return (
                   <div className="p-6 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-center space-y-4">
                     <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-600 text-white flex items-center justify-center">

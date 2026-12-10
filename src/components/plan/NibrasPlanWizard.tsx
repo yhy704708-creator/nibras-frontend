@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowRight,
+  ArrowLeft,
   Calendar,
   Loader2,
   MapPin,
@@ -47,7 +47,7 @@ interface NibrasPlanWizardProps {
   onCancelReplan?: () => void;
 }
 
-type WizardStep = 'question' | 'building' | 'result';
+type WizardStep = 'building' | 'result';
 
 const BUILDING_MESSAGES = [
   'جاري قراءة مواعيد دروسك الخصوصية...',
@@ -70,11 +70,8 @@ export const NibrasPlanWizard: React.FC<NibrasPlanWizardProps> = ({
   onCompletePlan,
   onCancelReplan,
 }) => {
-  const [step, setStep] = useState<WizardStep>('question');
-  const [privateLessonsText, setPrivateLessonsText] = useState<string>(
-    initialPrivateLessonsPrompt
-  );
-  const [inputNotice, setInputNotice] = useState<string>('');
+  const [step, setStep] = useState<WizardStep>('building');
+  const [privateLessonsText] = useState<string>(initialPrivateLessonsPrompt);
   const [buildingStageIndex, setBuildingStageIndex] = useState<number>(0);
   const [aiError, setAiError] = useState<string>('');
   const [aiReply, setAiReply] = useState<string>('');
@@ -204,40 +201,9 @@ export const NibrasPlanWizard: React.FC<NibrasPlanWizardProps> = ({
     } catch (err: any) {
       clearTimeout(t1);
       clearTimeout(t2);
-      setAiError(
-        err?.message ||
-          'تعذر إنشاء الجدول بواسطة الذكاء الاصطناعي حاليًا. يرجى المحاولة مرة أخرى.'
-      );
-    }
-  };
-
-  const handleSubmitQuestion = () => {
-    const clean = privateLessonsText.trim();
-    if (!clean) {
-      setInputNotice(
-        'اكتب مواعيد دروسك الخصوصية أولًا، أو اضغط على زر «تخطي» بالأعلى لإنشاء الجدول مباشرة.'
-      );
-      return;
-    }
-    setInputNotice('');
-    runBuildWithAi();
-  };
-
-  const handleSkipQuestion = () => {
-    setInputNotice('');
-    setAiError('');
-    setPrivateLessonsText('');
-    setParsedPrivateLessons([]);
-    setAiReply(
-      'تم تخطي إدخال الدروس الخصوصية وتجهيز جدول اللغة العربية بناءً على مواعيد مجموعتك المسجلة.'
-    );
-    setStep('building');
-    setBuildingStageIndex(0);
-
-    setTimeout(() => setBuildingStageIndex(2), 500);
-    setTimeout(() => {
-      setBuildingStageIndex(3);
-      const schedule = generateSmartNibrasSchedule({
+      // AI is an enhancement, not a blocker: construct a group-aware local plan
+      // so the student can still enter the platform if the provider is unavailable.
+      const fallbackSchedule = generateSmartNibrasSchedule({
         student,
         studentGroup,
         gradeConfig,
@@ -249,10 +215,19 @@ export const NibrasPlanWizard: React.FC<NibrasPlanWizardProps> = ({
         curriculumNodes,
         geminiResult: null,
       });
-      setGeneratedSchedule(schedule);
-      setStep('result');
-    }, 1150);
+      setAiReply('تم إنشاء جدولك اعتمادًا على مواعيد مجموعتك ومحتوى الصف.');
+      setGeneratedSchedule(fallbackSchedule);
+      setParsedPrivateLessons([]);
+      setTimeout(() => setStep('result'), 350);
+    }
   };
+
+  const initialBuildStarted = useRef(false);
+  useEffect(() => {
+    if (initialBuildStarted.current) return;
+    initialBuildStarted.current = true;
+    void runBuildWithAi();
+  }, []);
 
   const handleFinishToHome = () => {
     setIsFinishingToHome(true);
@@ -285,12 +260,12 @@ export const NibrasPlanWizard: React.FC<NibrasPlanWizardProps> = ({
           {step === 'result' ? (
             <button
               type="button"
-              onClick={() => setStep('question')}
-              aria-label="رجوع"
+              onClick={runBuildWithAi}
+              aria-label="إعادة إنشاء الجدول"
               className="min-h-[42px] px-3 inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs font-bold text-slate-300 hover:text-white hover:border-slate-700 transition-colors cursor-pointer"
             >
               <ArrowRight className="w-4 h-4" />
-              <span>تعديل الدروس</span>
+              <span>إعادة إنشاء الجدول</span>
             </button>
           ) : onCancelReplan ? (
             <button
@@ -316,107 +291,6 @@ export const NibrasPlanWizard: React.FC<NibrasPlanWizardProps> = ({
 
       {/* Center Stage */}
       <main className="relative z-10 flex-1 flex flex-col justify-center px-4 sm:px-8 py-6 max-w-5xl mx-auto w-full">
-        {/* STEP 1: SINGLE ANIMATED QUESTION + SKIP BUTTON */}
-        {step === 'question' && (
-          <motion.div
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35, ease: 'easeOut' }}
-            className="max-w-2xl mx-auto w-full space-y-5"
-          >
-            {/* Header Row: Animated Prompt Title + Skip Button */}
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-teal-950/80 border border-teal-500/40 text-teal-300 flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(20,184,166,0.22)]">
-                  <Sparkles className="w-5 h-5" />
-                </div>
-                <h1 className="text-lg sm:text-xl font-bold text-white leading-snug">
-                  جاوبنا على السؤال ده علشان نظبط لك الجدول
-                </h1>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleSkipQuestion}
-                className="min-h-[40px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs sm:text-sm font-bold text-slate-300 hover:text-white transition-colors shrink-0 cursor-pointer"
-              >
-                تخطي
-              </button>
-            </div>
-
-            {/* Registered Group Card (Automatic from DB) */}
-            <div className="p-4 rounded-2xl bg-slate-900/75 border border-slate-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="space-y-0.5">
-                <span className="text-[11px] font-semibold text-teal-400 block">
-                  مجموعتك المسجلة في اللغة العربية
-                </span>
-                <p className="text-sm font-bold text-white">
-                  {studentGroup?.name || gradeConfig.title}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-                {groupSchedules.map((sch) => (
-                  <span
-                    key={sch.id}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700/70"
-                  >
-                    <Calendar className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                    <span>
-                      {sch.dayLabel} — {sch.timeLabel}
-                    </span>
-                    {sch.locationLabel && student.attendanceType === 'in_person' && (
-                      <span className="text-slate-400 inline-flex items-center gap-0.5">
-                        <MapPin className="w-3 h-3" />
-                        {sch.locationLabel}
-                      </span>
-                    )}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* Single Question Input Card */}
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.35, delay: 0.08, ease: 'easeOut' }}
-              className="p-5 sm:p-6 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-4 shadow-[0_0_28px_rgba(20,184,166,0.08)]"
-            >
-              <label
-                htmlFor="private-lessons-input"
-                className="block text-sm sm:text-base font-bold text-slate-100 leading-relaxed select-text"
-              >
-                هل إنت بتحضر دروس خصوصية في أي يوم في الأسبوع؟ لو بتحضر اذكر المادة واليوم والساعة (مثلاً: عندي لغة عربية يوم التلات الساعة ٨، وعندي تاريخ يوم الأربعاء الساعة ١:٠٠ ظهرًا، وعندي إنجليزي يوم الخميس الساعة ٢:٠٠ ظهرًا وهكذا)، اذكرهم بالساعات علشان نظبط لك الجدول
-              </label>
-
-              <textarea
-                id="private-lessons-input"
-                rows={4}
-                value={privateLessonsText}
-                onChange={(e) => {
-                  setPrivateLessonsText(e.target.value);
-                  if (inputNotice) setInputNotice('');
-                }}
-                placeholder="اكتب مواعيد دروسك الخصوصية هنا... مثلاً: عندي فيزياء يوم السبت الساعة ٤ عصرًا، وتاريخ يوم الأربعاء الساعة ١ ظهرًا"
-                className="w-full p-3.5 rounded-2xl bg-slate-950/80 border border-slate-700/80 focus:border-teal-500 focus:outline-none text-sm text-white placeholder:text-slate-500 leading-relaxed select-text resize-y"
-              />
-
-              {inputNotice && (
-                <p className="text-xs font-semibold text-amber-400">{inputNotice}</p>
-              )}
-
-              <button
-                type="button"
-                onClick={handleSubmitQuestion}
-                className="min-h-[52px] w-full rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm sm:text-base shadow-[0_0_24px_rgba(20,184,166,0.28)] transition-all flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>أجب على السؤال وإنشاء الجدول</span>
-              </button>
-            </motion.div>
-          </motion.div>
-        )}
-
         {/* STEP 2: BUILDING ANIMATION OR REAL AI ERROR WITH RETRY */}
         {step === 'building' && (
           <div className="max-w-md mx-auto w-full text-center space-y-6 py-10">
@@ -448,7 +322,7 @@ export const NibrasPlanWizard: React.FC<NibrasPlanWizardProps> = ({
                     type="button"
                     onClick={() => {
                       setAiError('');
-                      setStep('question');
+                      runBuildWithAi();
                     }}
                     className="flex-1 min-h-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-bold cursor-pointer"
                   >
@@ -526,7 +400,7 @@ export const NibrasPlanWizard: React.FC<NibrasPlanWizardProps> = ({
                 onUpdateStudentPlan={(nextPlan) => {
                   setGeneratedSchedule(nextPlan.weeklySchedule);
                 }}
-                onBack={() => setStep('question')}
+                onBack={runBuildWithAi}
               />
             </div>
 
